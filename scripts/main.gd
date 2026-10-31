@@ -23,8 +23,17 @@ const PITCH := 30.0
 const YAW := 45.0
 const CAM_DIST := 120.0
 const DAY_LENGTH := 180.0
-const SUN_ELEV := 30.0   # fixed late-afternoon sun: long, static shadows
+const SUN_ELEV := 30.0   # elevation when SUN_MOTION is off (late afternoon)
 const SUN_YAW := 125.0
+# Shadow pass (HANDOFF §5 / Next #3). SUN_MOTION swings the sun over the day
+# (elevation from the day curve, clamped to SUN_ELEV_MIN; yaw ±SUN_YAW_SWING
+# around SUN_YAW). SUN_STEP > 0 quantises the angles so the shadow map
+# re-grids in discrete hops instead of crawling every frame (0 = continuous).
+const SUN_MOTION := true
+const SUN_ELEV_MIN := 14.0
+const SUN_YAW_SWING := 35.0
+const SUN_STEP := 0.0
+const SHADOW_SPLITS := true    # 2 blended PSSM splits instead of one orthogonal map
 const DAY_SKY := Color("E2DAC8")
 const NIGHT_SKY := Color("2C3347")
 const DAY_AMB := Color(1.0, 0.97, 0.9)
@@ -166,8 +175,14 @@ func _setup_environment() -> void:
 
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 260.0
+	if SHADOW_SPLITS:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_split_1 = 0.55
+		sun.directional_shadow_blend_splits = true
+	else:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_fade_start = 1.0
+	sun.directional_shadow_max_distance = _shadow_distance()
 	sun.light_energy = 1.2
 	sun.rotation_degrees = Vector3(-SUN_ELEV, SUN_YAW, 0.0)
 	sun.shadow_blur = 0.6
@@ -312,13 +327,26 @@ func _process(dt: float) -> void:
 		scope_cam.look_at(_scope_look, Vector3.UP)
 
 
+## Shadow map depth range fitted to what the ortho camera can see: the ground
+## sits CAM_DIST from the rig, the near/far screen edges ±size·cos(pitch)/2
+## along the view axis, plus a margin for the outer plane. The old fixed 260
+## wasted a third of the depth precision at the default zoom.
+func _shadow_distance() -> float:
+	return CAM_DIST + cam_size * 0.5 * cos(deg_to_rad(PITCH)) + 24.0
+
+
 func _update_sun() -> void:
 	var day := 0.5 - 0.5 * cos(time_of_day * TAU)
 	var elev := lerpf(-12.0, 62.0, day)
 	var lit := clampf(elev / 20.0, 0.0, 1.0)
-	# Sun direction is fixed (late afternoon, long shadows); a moving sun made the
-	# shadows crawl and flicker on the faceted terrain. Time of day drives
-	# colour, energy and sky only. Revisit with the shadow pass (HANDOFF §5).
+	if SUN_MOTION:
+		var e := maxf(elev, SUN_ELEV_MIN)
+		var yaw := SUN_YAW + sin(time_of_day * TAU) * SUN_YAW_SWING
+		if SUN_STEP > 0.0:
+			e = snappedf(e, SUN_STEP)
+			yaw = snappedf(yaw, SUN_STEP)
+		sun.rotation_degrees = Vector3(-e, yaw, 0.0)
+	sun.directional_shadow_max_distance = _shadow_distance()
 	sun.light_energy = lerpf(0.0, 1.3, lit)
 	sun.shadow_enabled = elev > 3.0
 	sun.light_color = Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.98, 0.93), clampf((elev - 10.0) / 40.0, 0.0, 1.0))
