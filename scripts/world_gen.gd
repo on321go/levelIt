@@ -506,6 +506,8 @@ static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_
 		bm.size = s
 		mi.mesh = bm
 		mi.material_override = Palette.mat(Palette.DOOR if is_door else Palette.GLASS)
+		if not is_door:
+			NightLights.tag_window(mi, band)
 		var y := (-size.y * 0.5 + s.y * 0.5) if is_door else (size.y * 0.25 if high else (0.1 if band else 0.2))
 		var off := (size.z * 0.5 + 0.03) if along_x else (size.x * 0.5 + 0.03)
 		mi.position = Vector3(t * length, y, side * off) if along_x else Vector3(side * off, y, t * length)

@@ -36,7 +36,7 @@ const SHADOW_SPLITS := true    # 2 blended PSSM splits instead of one orthogonal
 const DAY_SKY := Color("E2DAC8")
 const NIGHT_SKY := Color("2C3347")
 const DAY_AMB := Color(1.0, 0.97, 0.9)
-const NIGHT_AMB := Color(0.45, 0.52, 0.78)
+const NIGHT_AMB := Color(0.38, 0.45, 0.72)
 
 var cam_rig: Node3D
 var cam: Camera3D
@@ -46,6 +46,7 @@ var hud: Hud
 var world: Node3D
 var fire_grid: FireGrid
 var fire_pool: FirePool
+var night: NightLights
 var _outer_ground: StaticBody3D
 
 var rng := RandomNumberGenerator.new()
@@ -103,6 +104,8 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_camera()
 	_setup_ground()
+	night = NightLights.new()
+	add_child(night)
 	hud = Hud.new()
 	add_child(hud)
 	hud.weapon_selected.connect(_on_weapon_selected)
@@ -157,6 +160,15 @@ func _smoke_test() -> void:
 	g.downed.connect(_on_gunrun_downed)
 	await get_tree().create_timer(6.0).timeout
 	print("[smoke] after gun run: hits ", _gunrun_hits, " score ", Game.score - t0, " down ", buildings_down, " jet alive ", is_instance_valid(g))
+	time_of_day = 0.02   # midnight
+	await get_tree().create_timer(NightLights.STAGGER + 0.5).timeout
+	var lit_n := 0
+	var panes := 0
+	for w in get_tree().get_nodes_in_group("windows"):
+		panes += 1
+		if (w as MeshInstance3D).material_override != Palette.mat(Palette.GLASS):
+			lit_n += 1
+	print("[smoke] night: ", lit_n, " of ", panes, " panes lit")
 	get_tree().quit()
 
 
@@ -280,6 +292,7 @@ func _regenerate(new_seed: int) -> void:
 	drone_pips = DRONE_PIPS
 	_pip_t = 0.0
 	hud.set_drone_pips(drone_pips, 0.0)
+	night.set_night(night.night)   # new panes, same time of day
 
 
 # ---------------------------------------------------------------- frame
@@ -352,6 +365,7 @@ func _update_sun() -> void:
 	env.ambient_light_color = NIGHT_AMB.lerp(DAY_AMB, lit)
 	env.ambient_light_energy = lerpf(0.75, 0.55, lit)
 	env.background_color = NIGHT_SKY.lerp(DAY_SKY, lit)
+	night.update(lit)
 
 
 # ---------------------------------------------------------------- input
