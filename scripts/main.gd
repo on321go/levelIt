@@ -64,6 +64,10 @@ var _sniper_closing := false
 var _sniper_t := 0.0
 var _mission_over := false
 const SNIPER_WINDOW := 12.0
+const SCOPE_WINDOW := 8.0        # paid scope (no HVT): shorter, and BOMBS just exits
+const SCOPE_COST := 1
+var _scope_free := false         # scope opened by the SCOPE button, not an exposure
+var _scope_centre := Vector3.ZERO
 var time_of_day := 0.32
 
 var _touches: Dictionary = {}
@@ -86,6 +90,7 @@ func _ready() -> void:
 	hud.skip_requested.connect(skip_sniper)
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
+	hud.scope_requested.connect(open_scope)
 	hud.tier_cycle_requested.connect(func() -> void:
 		tier = (tier + 1) % Mission.count()
 		_regenerate(randi()))
@@ -229,7 +234,16 @@ func _process(dt: float) -> void:
 		_sniper_t += dt / maxf(Engine.time_scale, 0.01)
 		if _sniper_t >= SNIPER_WINDOW or hvt == null or not is_instance_valid(hvt) or hvt.down:
 			_end_bullet_time()
-	if sniper_active and hvt and is_instance_valid(hvt):
+	if sniper_active and _scope_free:
+		var rdt := dt / maxf(Engine.time_scale, 0.01)
+		_sniper_t += rdt
+		if _sniper_t >= SCOPE_WINDOW and not _sniper_closing:
+			hud.toast("SCOPE CLOSED", Color("E8A33A"))
+			_close_sniper_after(0.1)
+		scope_cam.global_position = scope_cam.global_position.lerp(_scope_centre + _scope_offset, minf(rdt * 4.0, 1.0))
+		_scope_look = _scope_look.lerp(_scope_centre, minf(rdt * 2.2, 1.0))
+		scope_cam.look_at(_scope_look, Vector3.UP)
+	elif sniper_active and hvt and is_instance_valid(hvt):
 		var rdt := dt / maxf(Engine.time_scale, 0.01)
 		_sniper_t += rdt
 		if _sniper_t >= SNIPER_WINDOW and not _sniper_closing:
@@ -575,12 +589,12 @@ func _on_tile_ignited(pos: Vector3) -> void:
 func _on_hvt_exposed(h: Hvt) -> void:
 	if h.down:
 		return
-	if sniper_active:   # (not during bullet time: a fresh target reopens the scope)
+	if sniper_active and not _scope_free:   # (not during bullet time: a fresh target reopens the scope)
 		# Another window is open; this one gets its turn when that closes.
 		if h != hvt and not h in _sniper_queue:
 			_sniper_queue.append(h)
 		return
-	_enter_sniper(h)
+	_enter_sniper(h)   # a paid scope upgrades to the real window on the spot
 
 
 func _on_hvt_escaped(h: Hvt) -> void:
@@ -614,8 +628,41 @@ func _check_mission_end() -> void:
 			String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""))
 
 
+## Paid scope: bullet-time over the current view, no HVT required.
+func open_scope() -> void:
+	if sniper_active or _mission_over or world == null:
+		return
+	if not Game.spend_tokens(SCOPE_COST):
+		hud.toast("NEED 1 TOKEN", Color("E8473A"))
+		return
+	var centre := _ground_point(get_viewport().get_visible_rect().size * 0.5)
+	if centre == Vector3.INF:
+		centre = cam_rig.global_position
+	_scope_centre = centre + Vector3(0, 0.4, 0)
+	_scope_free = true
+	sniper_active = true
+	_aiming = false
+	_bullet_time = false
+	_sniper_closing = false
+	_sniper_t = 0.0
+	sniper_rounds = SNIPER_ROUNDS
+	Engine.time_scale = SNIPER_TIME_SCALE
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	_scope_offset = -fwd * 26.0 + Vector3.UP * 11.0
+	scope_cam.global_transform = cam.global_transform
+	_scope_look = _scope_centre + fwd * 3.0
+	scope_cam.current = true
+	Sfx.play("lock")
+	hud.show_scope(true)
+	hud.set_rounds(sniper_rounds)
+	hud.toast("SCOPE", Color("7EC3D6"))
+
+
 func _enter_sniper(h: Hvt) -> void:
 	hvt = h
+	_scope_free = false
 	sniper_active = true
 	_aiming = false
 	_bullet_time = false
@@ -644,6 +691,10 @@ func _exit_sniper(keep_slowmo := false) -> void:
 	sniper_active = false
 	cam.current = true
 	hud.show_scope(false)
+	if _scope_free:
+		# No slow-mo bombing for a token: the paid scope just ends.
+		_scope_free = false
+		keep_slowmo = false
 	if keep_slowmo and hvt and is_instance_valid(hvt) and not hvt.down and _sniper_t < SNIPER_WINDOW:
 		_bullet_time = true
 		hud.toast("BULLET TIME — BOMB HIM", Color("E8A33A"))
@@ -708,7 +759,7 @@ func _sniper_shot(screen: Vector2) -> void:
 			gunship = g
 			hit_pos = gp
 			break
-	if gunship == null and hvt and is_instance_valid(hvt) and not hvt.down:
+	if gunship == null and hvt and is_instance_valid(hvt) and not hvt.down and hvt.is_exposed:
 		var tp := hvt.global_position + Vector3(0, 0.3, 0)
 		var t := (tp - o).dot(d)
 		var closest := o + d * t
@@ -726,11 +777,13 @@ func _sniper_shot(screen: Vector2) -> void:
 			else:
 				hit = true
 				hit_pos = tp
+	var struck: Object = null
 	if not hit and gunship == null:
 		var q := PhysicsRayQueryParameters3D.create(o, o + d * 400.0)
 		var res := get_world_3d().direct_space_state.intersect_ray(q)
 		if res.has("position"):
 			hit_pos = res["position"]
+			struck = res["collider"]
 		elif absf(d.y) > 0.0001:
 			hit_pos = o + d * (-o.y / d.y)
 	_tracer(o, hit_pos)
@@ -768,9 +821,34 @@ func _sniper_shot(screen: Vector2) -> void:
 	else:
 		if hit_pos != Vector3.INF:
 			ExplosionFX.spawn(self, hit_pos, 0.5)
+		_round_hits(struck, d, hit_pos)
 		if sniper_rounds <= 0:
 			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
 			_close_sniper_after(0.8)
+
+
+## What a round does to whatever it struck that isn't the HVT. Precision pays:
+## fuses, the gunship and bodyguards; it chips armour and never kills AA.
+func _round_hits(b: Object, d: Vector3, at: Vector3) -> void:
+	if b == null:
+		return
+	var flat := d
+	flat.y = 0.0
+	flat = flat.normalized()
+	if b is Soldier:
+		if not (b as Soldier).down:
+			(b as Soldier).knock(flat * 9.0 + Vector3.UP * 7.0)
+	elif b is Barrel:
+		(b as Barrel).light(0.3)
+		hud.toast("FUSE LIT", Color("E8742F"))
+	elif b is Heli:
+		(b as Heli).damage(0.7, at - flat * 2.0, 0.6)
+	elif b is Chunk:
+		(b as Chunk).damage(0.35, at - flat * 2.0, 0.5)
+	elif b is AaTurret:
+		Sfx.play("zap", -10.0)   # armoured: sparks only
+	elif b is RigidBody3D and not (b as RigidBody3D).freeze:
+		(b as RigidBody3D).apply_central_impulse(flat * 3.0)
 
 
 func _tracer(from: Vector3, to: Vector3) -> void:

@@ -7,6 +7,7 @@ signal new_map_requested
 signal skip_requested
 signal next_map_requested
 signal tier_cycle_requested
+signal scope_requested
 
 var _score: Label
 var _mult: Label
@@ -22,6 +23,7 @@ var _btn_hellfire: Button
 var _btn_tomahawk: Button
 var _btn_drone: Button
 var _btn_recon: Button
+var _btn_scope: Button
 var _pips: Label
 var _pip_bar: ProgressBar
 var _toast: Label
@@ -79,7 +81,7 @@ func _ready() -> void:
 	tr.offset_left = -640
 	tr.offset_right = -margin
 	tr.offset_top = top
-	tr.offset_bottom = top + 170
+	tr.offset_bottom = top + 220
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # never spill past the right edge
 	root.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
@@ -98,6 +100,19 @@ func _ready() -> void:
 	_seed.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
 	_seed.pressed.connect(func() -> void: tier_cycle_requested.emit())
 	tr.add_child(_seed)
+	# NEW MAP is a dev button; it lives up here with the tier picker now.
+	var btn_new := Button.new()
+	btn_new.text = "NEW MAP  ↻"
+	btn_new.flat = true
+	btn_new.focus_mode = Control.FOCUS_NONE
+	btn_new.custom_minimum_size = Vector2(0, 44)
+	btn_new.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	btn_new.add_theme_font_size_override("font_size", 20)
+	btn_new.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	btn_new.add_theme_color_override("font_hover_color", Color(1, 1, 1, 0.9))
+	btn_new.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
+	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
+	tr.add_child(btn_new)
 
 	_toast = _label(root, "", 44, Color("E8C246"))
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -161,9 +176,9 @@ func _ready() -> void:
 	_btn_recon = _button("RECON", Color("5FA8B8"), BTN_W_SMALL)
 	_btn_recon.pressed.connect(func() -> void: weapon_selected.emit(3))
 	nm.add_child(_btn_recon)
-	var btn_new := _button("NEW MAP", Color("6E7462"), BTN_W_SMALL)
-	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
-	nm.add_child(btn_new)
+	_btn_scope = _button("SCOPE  ◆1", Color("7A5FB8"), BTN_W_SMALL)
+	_btn_scope.pressed.connect(func() -> void: scope_requested.emit())
+	nm.add_child(_btn_scope)
 
 	_build_scope(root)
 	_build_result(root)
@@ -274,6 +289,7 @@ func _on_meter(v: float, tokens: int) -> void:
 	_tokens.text = s.strip_edges()
 	_btn_hellfire.modulate.a = 1.0 if tokens >= Game.HELLFIRE_COST else 0.45
 	_btn_tomahawk.modulate.a = 1.0 if tokens >= Game.TOMAHAWK_COST else 0.45
+	_btn_scope.modulate.a = 1.0 if tokens >= 1 else 0.45
 
 
 func _on_chain(mult: int) -> void:
