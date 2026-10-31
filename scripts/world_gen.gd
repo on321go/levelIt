@@ -62,22 +62,49 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var depots := 0
 	var station_done := false
 	var open_lots: Array[Vector3] = []
+	var recipe: String = mission.get("recipe", "suburbs")
 	for cell in cells:
 		var lot := _lot_center(Vector3(cell.x, 0, cell.y), road_xs, road_zs)
 		var r := rng.randf()
-		if r < 0.55:
-			_house(world, rng, fg, cover, lot, not station_done, stats)
-			if station_done:
-				house_lots.append(lot)
-			station_done = true
-		elif r < 0.72:
-			_grove(world, rng, fg, lot, rng.randi_range(5, 9))
-		elif r < 0.84 and depots < max_depots:
-			depots += 1
-			_depot(world, rng, fg, cover, lot, stats)
-			squad_lots.append(lot)
-		else:
-			open_lots.append(lot)
+		match recipe:
+			"industrial":
+				# Sheds and factories (compound/base candidates), bunkers with a
+				# fire team, container yards, tank farms, depots, and bare concrete.
+				if r < 0.30:
+					_structure(world, rng, fg, cover, lot, WAREHOUSE, not station_done, stats)
+					if station_done:
+						house_lots.append(lot)
+					station_done = true
+				elif r < 0.48:
+					_structure(world, rng, fg, cover, lot, FACTORY, false, stats)
+					house_lots.append(lot)
+				elif r < 0.53:
+					_structure(world, rng, fg, cover, lot, BUNKER, false, stats)
+					squad_lots.append(lot)
+				elif r < 0.65:
+					_yard(world, rng, fg, cover, lot)
+				elif r < 0.74:
+					_tank_farm(world, rng, fg, cover, lot, stats)
+				elif r < 0.86 and depots < max_depots:
+					depots += 1
+					_depot(world, rng, fg, cover, lot, stats)
+					squad_lots.append(lot)
+				else:
+					open_lots.append(lot)
+			_:
+				if r < 0.55:
+					_house(world, rng, fg, cover, lot, not station_done, stats)
+					if station_done:
+						house_lots.append(lot)
+					station_done = true
+				elif r < 0.72:
+					_grove(world, rng, fg, lot, rng.randi_range(5, 9))
+				elif r < 0.84 and depots < max_depots:
+					depots += 1
+					_depot(world, rng, fg, cover, lot, stats)
+					squad_lots.append(lot)
+				else:
+					open_lots.append(lot)
 	# Compounds: hvt_count houses at least two cells apart, each with its own
 	# landing zone (nearest unused open lot, not adjacent), kept clear.
 	var lzs: Array[Vector3] = []
@@ -110,7 +137,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		lzs.append(lz)
 	for lot in open_lots:
 		if not lot in lzs:
-			_grove(world, rng, fg, lot, rng.randi_range(1, 3))
+			if recipe == "industrial":
+				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
+				if rng.randf() < 0.4:
+					_tree(world, rng, fg, lot + Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(-3.0, 3.0)))
+			else:
+				_grove(world, rng, fg, lot, rng.randi_range(1, 3))
 	for i in compounds.size():
 		_place_hvt(world, rng, fg, stats, compounds[i], lzs[i])
 	if with_gunship and not compounds.is_empty():
@@ -307,7 +339,8 @@ static func _prop(world: Node3D, size: Vector3, pos: Vector3, color: Color, mass
 	return c
 
 
-static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_door: bool) -> void:
+static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_door: bool,
+		high := false, door_only := false) -> void:
 	var length := size.x if along_x else size.z
 	var n := maxi(1, int(length / 1.8))
 	@warning_ignore("integer_division")
@@ -315,34 +348,86 @@ static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_
 	for i in n:
 		var t := (i + 0.5) / float(n) - 0.5
 		var is_door := with_door and i == door_i
+		if door_only and not is_door:
+			continue
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		var s := Vector3(0.9, 2.0, 0.06) if is_door else Vector3(0.7, 0.9, 0.06)
+		var s := Vector3(0.9, 2.0, 0.06) if is_door else (Vector3(0.9, 0.5, 0.06) if high else Vector3(0.7, 0.9, 0.06))
+		if is_door and high:
+			s = Vector3(2.2, 2.4, 0.06)   # loading-bay door
 		if not along_x:
 			s = Vector3(s.z, s.y, s.x)
 		bm.size = s
 		mi.mesh = bm
 		mi.material_override = Palette.mat(Palette.DOOR if is_door else Palette.GLASS)
-		var y := (-size.y * 0.5 + 1.0) if is_door else 0.2
+		var y := (-size.y * 0.5 + s.y * 0.5) if is_door else (size.y * 0.25 if high else 0.2)
 		var off := (size.z * 0.5 + 0.03) if along_x else (size.x * 0.5 + 0.03)
 		mi.position = Vector3(t * length, y, side * off) if along_x else Vector3(side * off, y, t * length)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wall.add_child(mi)
 
 
+## One structure spec per building type; _structure builds the Jenga frame
+## (pillars + walls + slab per floor, roof, chimney) from it.
+const HOUSE := {
+	"w": Vector2(4.6, 6.4), "d": Vector2(3.8, 5.4), "floors2": 0.3, "floor_h": FLOOR_H,
+	"roof": "prism", "windows": true, "chimney": "house", "hp": 1.0,
+	"pillar": PILLAR, "wall_t": WALL_T, "yard": "mixed", "civ": Vector2i(1, 2), "barrels": 0.22,
+}
+const WAREHOUSE := {
+	"w": Vector2(7.0, 8.4), "d": Vector2(4.6, 5.6), "floors2": 0.0, "floor_h": 3.4,
+	"roof": "flat", "windows": "high", "chimney": "", "hp": 1.1,
+	"pillar": 0.5, "wall_t": 0.3, "yard": "concrete", "civ": Vector2i(0, 2), "barrels": 0.45,
+	"walls": [Color("8FA3AD"), Color("A9B4B8"), Color("6E7E88"), Color("C8C2B4")],
+	"roofs": [Color("5E6A70"), Color("56656D"), Color("7B848A")],
+}
+const FACTORY := {
+	"w": Vector2(6.0, 7.4), "d": Vector2(5.0, 6.2), "floors2": 1.0, "floor_h": 2.9,
+	"roof": "saw", "windows": true, "chimney": "stack", "hp": 1.3,
+	"pillar": 0.55, "wall_t": 0.35, "yard": "concrete", "civ": Vector2i(1, 2), "barrels": 0.35,
+	"walls": [Color("B8513F"), Color("A0564A"), Color("9E9A90"), Color("B9AE9C")],
+	"roofs": [Color("3F4A52"), Color("56656D")],
+}
+const BUNKER := {
+	"w": Vector2(5.6, 6.4), "d": Vector2(4.6, 5.2), "floors2": 0.0, "floor_h": 2.2,
+	"roof": "slab", "windows": false, "chimney": "", "hp": 2.6,
+	"pillar": 0.9, "wall_t": 0.6, "yard": "concrete", "civ": Vector2i(0, 0), "barrels": 0.0,
+	"walls": [Color("8E8C84"), Color("7F7D76")], "roofs": [Color("7A7872")],
+}
+
+
 static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3,
 		station: bool, stats: Dictionary) -> void:
-	var w := rng.randf_range(4.6, 6.4)
-	var d := rng.randf_range(3.8, 5.4)
+	_structure(world, rng, fg, cover, lot, HOUSE, station, stats)
+
+
+static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3,
+		spec: Dictionary, station: bool, stats: Dictionary) -> void:
+	var wr: Vector2 = spec["w"]
+	var dr: Vector2 = spec["d"]
+	var w := rng.randf_range(wr.x, wr.y)
+	var d := rng.randf_range(dr.x, dr.y)
 	if rng.randf() < 0.5:
 		var t := w
 		w = d
 		d = t
-	var floors := 2 if rng.randf() < 0.3 else 1
-	var wall_c: Color = Palette.pick(Palette.WALLS, rng)
-	var roof_c: Color = Color("C9273A") if station else Palette.pick(Palette.ROOFS, rng)
+	var floors := 2 if rng.randf() < float(spec["floors2"]) else 1
+	var fh: float = spec["floor_h"]
+	var pillar: float = spec["pillar"]
+	var wall_t: float = spec["wall_t"]
+	var hpm: float = spec["hp"]
+	var walls: Array = spec.get("walls", Palette.WALLS)
+	var roofs: Array = spec.get("roofs", Palette.ROOFS)
+	var wall_c: Color = walls[rng.randi() % walls.size()]
+	var roof_c: Color = Color("C9273A") if station else roofs[rng.randi() % roofs.size()]
+	var roof_style: String = spec["roof"]
+	var windows: Variant = spec["windows"]
+	var plain_windows := windows is bool and bool(windows)
+	var high_windows := windows is String
 
 	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	if String(spec["yard"]) == "concrete":
+		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
 	var b := Building.new()
 	b.position = lot
 	b.half_extents = Vector2(w, d) * 0.5
@@ -350,77 +435,216 @@ static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cove
 	b.add_to_group("buildings")
 
 	for f in floors:
-		var y0 := f * FLOOR_H
-		var yc := y0 + FLOOR_H * 0.5
+		var y0 := f * fh
+		var yc := y0 + fh * 0.5
 		for sx in [-1, 1]:
 			for sz in [-1, 1]:
-				var pil := _chunk(b, Chunk.Kind.PILLAR, f, Vector3(PILLAR, FLOOR_H, PILLAR),
-					Vector3(sx * (w * 0.5 - PILLAR * 0.5), yc, sz * (d * 0.5 - PILLAR * 0.5)),
-					wall_c.darkened(0.12), 3.0, 1.0)
+				var pil := _chunk(b, Chunk.Kind.PILLAR, f, Vector3(pillar, fh, pillar),
+					Vector3(sx * (w * 0.5 - pillar * 0.5), yc, sz * (d * 0.5 - pillar * 0.5)),
+					wall_c.darkened(0.12), 3.0 * hpm, 1.0 * hpm)
 				if f == 0:
 					# Cover just outside each corner; dies with the pillar.
 					cover.add(lot + Vector3(sx * (w * 0.5 + 0.7), 0, sz * (d * 0.5 + 0.7)), pil)
 		for sz in [-1, 1]:
-			var wsize := Vector3(w - 2 * PILLAR, FLOOR_H, WALL_T)
+			var wsize := Vector3(w - 2 * pillar, fh, wall_t)
 			var wall := _chunk(b, Chunk.Kind.WALL, f, wsize,
-				Vector3(0, yc, sz * (d * 0.5 - WALL_T * 0.5)), wall_c, 2.0, 0.8)
-			_windows(wall, wsize, sz, true, f == 0 and sz == 1)
+				Vector3(0, yc, sz * (d * 0.5 - wall_t * 0.5)), wall_c, 2.0 * hpm, 0.8 * hpm)
+			var door: bool = f == 0 and sz == 1
+			if plain_windows:
+				_windows(wall, wsize, sz, true, door)
+			elif high_windows:
+				_windows(wall, wsize, sz, true, door, true)
+			elif door:
+				_windows(wall, wsize, sz, true, true, false, true)   # door only
 		for sx in [-1, 1]:
-			var wsize := Vector3(WALL_T, FLOOR_H, d - 2 * PILLAR)
+			var wsize := Vector3(wall_t, fh, d - 2 * pillar)
 			var wall := _chunk(b, Chunk.Kind.WALL, f, wsize,
-				Vector3(sx * (w * 0.5 - WALL_T * 0.5), yc, 0), wall_c, 2.0, 0.8)
-			_windows(wall, wsize, sx, false, false)
-		_chunk(b, Chunk.Kind.SLAB, f, Vector3(w, 0.3, d), Vector3(0, y0 + FLOOR_H + 0.15, 0),
-			wall_c.darkened(0.2), 5.0, 1.3)
+				Vector3(sx * (w * 0.5 - wall_t * 0.5), yc, 0), wall_c, 2.0 * hpm, 0.8 * hpm)
+			if plain_windows:
+				_windows(wall, wsize, sx, false, false)
+			elif high_windows:
+				_windows(wall, wsize, sx, false, false, true)
+		_chunk(b, Chunk.Kind.SLAB, f, Vector3(w, 0.3, d), Vector3(0, y0 + fh + 0.15, 0),
+			wall_c.darkened(0.2), 5.0 * hpm, 1.3 * hpm)
 
-	var roof_h := 1.5
-	var roof := Chunk.new()
-	roof.kind = Chunk.Kind.ROOF
-	roof.floor_idx = floors - 1
-	roof.mass = 4.0
-	roof.hp = 1.0
-	var pm := PrismMesh.new()
-	pm.size = Vector3(w + 0.6, roof_h, d + 0.6)
-	pm.left_to_right = 0.5
-	var rmi := MeshInstance3D.new()
-	rmi.name = "Mesh"
-	rmi.mesh = pm
-	rmi.material_override = Palette.mat(roof_c)
-	roof.add_child(rmi)
-	var rcs := CollisionShape3D.new()
-	rcs.shape = pm.create_convex_shape()
-	roof.add_child(rcs)
-	roof.position = Vector3(0, floors * FLOOR_H + 0.3 + roof_h * 0.5, 0)
-	b.register(roof)
-	b.add_child(roof)
-	_chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(0.5, 1.3, 0.5),
-		Vector3(w * 0.25, floors * FLOOR_H + 0.3 + roof_h * 0.6 + 0.3, 0), Palette.TRUNK, 1.0, 0.5)
+	var top := floors * fh + 0.3
+	var roof_h := _roof(b, roof_style, w, d, top, roof_c, floors - 1, hpm)
+	match String(spec["chimney"]):
+		"house":
+			_chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(0.5, 1.3, 0.5),
+				Vector3(w * 0.25, top + roof_h * 0.6 + 0.3, 0), Palette.TRUNK, 1.0, 0.5)
+		"stack":
+			var st := _chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(1.1, 5.0, 1.1),
+				Vector3(-w * 0.5 + 0.9, top + 2.5, d * 0.5 - 0.9), Color("8E8C84"), 3.0, 0.9)
+			var smi := st.get_node("Mesh") as MeshInstance3D
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.45
+			cyl.bottom_radius = 0.6
+			cyl.height = 5.0
+			cyl.radial_segments = 12
+			smi.mesh = cyl
+			var band := MeshInstance3D.new()
+			var bm := CylinderMesh.new()
+			bm.top_radius = 0.5
+			bm.bottom_radius = 0.5
+			bm.height = 0.4
+			bm.radial_segments = 12
+			band.mesh = bm
+			band.position.y = 2.0
+			band.material_override = Palette.mat(Palette.EMBER)
+			st.add_child(band)
 	stats["buildings"] = int(stats["buildings"]) + 1
 
 	var yard := 4.6
-	if rng.randf() < 0.7:
-		_fence(world, lot, yard)
-	else:
-		_hedge(world, cover, lot, yard)
-	for k in rng.randi_range(1, 2):
-		var sx := -1.0 if rng.randf() < 0.5 else 1.0
-		var sz := -1.0 if rng.randf() < 0.5 else 1.0
-		_tree(world, rng, fg, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
+	match String(spec["yard"]):
+		"mixed":
+			if rng.randf() < 0.7:
+				_fence(world, lot, yard)
+			else:
+				_hedge(world, cover, lot, yard)
+			for k in rng.randi_range(1, 2):
+				var sx := -1.0 if rng.randf() < 0.5 else 1.0
+				var sz := -1.0 if rng.randf() < 0.5 else 1.0
+				_tree(world, rng, fg, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
+		"concrete":
+			# Pallet stacks along one side: cover for whoever works here.
+			var sx := -1.0 if rng.randf() < 0.5 else 1.0
+			for k in rng.randi_range(1, 3):
+				var p := lot + Vector3(sx * (yard - 0.7), 0.45, -3.0 + k * 1.6)
+				var crate := _prop(world, Vector3(1.0, 0.9, 1.0), p, Palette.TRUNK, 1.5, 0.6)
+				cover.add(p + Vector3(-sx * 0.9, -0.45, 0), crate)
 
-	var count := 4 if station else rng.randi_range(1, 2)
+	var civ: Vector2i = spec["civ"]
+	var count := 4 if station else rng.randi_range(civ.x, civ.y)
 	for k in count:
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
 		var pos := lot + Vector3(rng.randf_range(-w * 0.4, w * 0.4), 0, side * (d * 0.5 + 1.3))
-		var s := Soldier.create(Soldier.Role.ENGINEER if station else Soldier.Role.INFANTRY, pos)
-		world.add_child(s)
+		var sol := Soldier.create(Soldier.Role.ENGINEER if station else Soldier.Role.INFANTRY, pos)
+		world.add_child(sol)
 		stats["soldiers"] = int(stats["soldiers"]) + 1
 
-	if rng.randf() < 0.22:
+	if rng.randf() < float(spec["barrels"]):
 		var sx := -1.0 if rng.randf() < 0.5 else 1.0
 		var base := lot + Vector3(sx * (w * 0.5 + 1.0), 0, -d * 0.5 + 0.6)
 		for k in 2:
 			world.add_child(Barrel.create(base + Vector3(0, 0, k * 0.95)))
 			stats["barrels"] = int(stats["barrels"]) + 1
+
+
+## Roof styles. Returns the roof height so chimneys can sit on it.
+static func _roof(b: Building, style: String, w: float, d: float, top: float, c: Color, f: int, hpm: float) -> float:
+	var roof := Chunk.new()
+	roof.kind = Chunk.Kind.ROOF
+	roof.floor_idx = f
+	roof.mass = 4.0 * hpm
+	roof.hp = 1.0 * hpm
+	var roof_h := 1.5
+	var col := CollisionShape3D.new()
+	match style:
+		"flat":
+			roof_h = 0.35
+			var bm := BoxMesh.new()
+			bm.size = Vector3(w + 0.4, roof_h, d + 0.4)
+			var mi := MeshInstance3D.new()
+			mi.name = "Mesh"
+			mi.mesh = bm
+			mi.material_override = Palette.mat(c)
+			roof.add_child(mi)
+			for sz: float in [-1.0, 1.0]:   # parapet lips
+				var lip := MeshInstance3D.new()
+				var lm := BoxMesh.new()
+				lm.size = Vector3(w + 0.4, 0.35, 0.2)
+				lip.mesh = lm
+				lip.position = Vector3(0, 0.3, sz * (d * 0.5 + 0.1))
+				lip.material_override = Palette.mat(c.darkened(0.15))
+				roof.add_child(lip)
+			var bs := BoxShape3D.new()
+			bs.size = bm.size
+			col.shape = bs
+		"slab":
+			roof_h = 0.8
+			var bm := BoxMesh.new()
+			bm.size = Vector3(w + 0.8, roof_h, d + 0.8)
+			var mi := MeshInstance3D.new()
+			mi.name = "Mesh"
+			mi.mesh = bm
+			mi.material_override = Palette.mat(c)
+			roof.add_child(mi)
+			var bs := BoxShape3D.new()
+			bs.size = bm.size
+			col.shape = bs
+			roof.mass = 9.0 * hpm
+			roof.hp = 1.6 * hpm
+		"saw":
+			roof_h = 1.1
+			var teeth := 3
+			var tw := (w + 0.4) / teeth
+			for i in teeth:
+				var pm := PrismMesh.new()
+				pm.size = Vector3(tw, roof_h, d + 0.4)
+				pm.left_to_right = 0.15
+				var mi := MeshInstance3D.new()
+				if i == 0:
+					mi.name = "Mesh"
+				mi.mesh = pm
+				mi.position.x = -(w + 0.4) * 0.5 + tw * (i + 0.5)
+				mi.material_override = Palette.mat(c)
+				roof.add_child(mi)
+				var g := MeshInstance3D.new()   # glazing on the steep face
+				var gb := BoxMesh.new()
+				gb.size = Vector3(0.06, roof_h * 0.7, d)
+				g.mesh = gb
+				g.position = Vector3(mi.position.x - tw * 0.5 + tw * 0.15 + 0.08, -roof_h * 0.1, 0)
+				g.material_override = Palette.mat(Palette.WATER)
+				g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				roof.add_child(g)
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(w + 0.4, roof_h, d + 0.4)
+			col.shape = bs
+		_:
+			var pm := PrismMesh.new()
+			pm.size = Vector3(w + 0.6, roof_h, d + 0.6)
+			pm.left_to_right = 0.5
+			var mi := MeshInstance3D.new()
+			mi.name = "Mesh"
+			mi.mesh = pm
+			mi.material_override = Palette.mat(c)
+			roof.add_child(mi)
+			col.shape = pm.create_convex_shape()
+	roof.add_child(col)
+	roof.position = Vector3(0, top + roof_h * 0.5, 0)
+	b.register(roof)
+	b.add_child(roof)
+	return roof_h
+
+
+## Shipping-container yard: stacked boxes, every one a cover point.
+static func _yard(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
+	var cols: Array[Color] = [Color("3F6E91"), Color("C9503F"), Color("6E7462"), Color("E8A33A"), Color("56656D")]
+	for i in rng.randi_range(3, 5):
+		var p := lot + Vector3(rng.randf_range(-3.2, 3.2), 0, -3.0 + i * 1.5)
+		var stack := 2 if rng.randf() < 0.4 else 1
+		for k in stack:
+			var box := _prop(world, Vector3(2.4, 1.1, 1.2), p + Vector3(0, 0.55 + k * 1.1, 0),
+				cols[rng.randi() % cols.size()], 4.0, 1.2, false)
+			if k == 0:
+				cover.add(p + Vector3(0, 0, -0.95), box)
+				cover.add(p + Vector3(0, 0, 0.95), box)
+
+
+## Tank farm: two silos (jumbo barrels) behind a sandbag berm. Chains hard.
+static func _tank_farm(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
+	for sx: float in [-1.0, 1.0]:
+		world.add_child(Barrel.create(lot + Vector3(sx * 2.2, 0, 0.6), 2.6))
+		stats["barrels"] = int(stats["barrels"]) + 1
+	for i in rng.randi_range(4, 5):
+		var p := lot + Vector3(-3.0 + i * 1.5, 0.25, -3.6)
+		var bag := _prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false)
+		cover.add(p + Vector3(0, -0.25, -0.8), bag)
 
 
 static func _fence(world: Node3D, lot: Vector3, yard: float) -> void:

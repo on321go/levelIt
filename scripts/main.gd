@@ -535,7 +535,9 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
 	Game.add_tokens(1)
 	Sfx.play("ding", -4.0, 0.0)
-	hud.toast("KABOOM  +1 TOKEN", Color("E8742F"))
+	# Name the big ones so a tanker or silo going up reads as the event it is.
+	var what := "SILO" if radius >= 8.0 else ("TANKER" if radius >= 6.0 else "KABOOM")
+	hud.toast("%s  +1 TOKEN" % what, Color("E8742F"))
 	explode(pos, radius, power)
 
 

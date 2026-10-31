@@ -6,41 +6,44 @@ extends RigidBody3D
 signal detonated(pos: Vector3, radius: float, power: float)
 
 var fuse := -1.0
+var _scale := 1.0
 var _blown := false
 var _check_t := 0.0
 var _fire_grid: FireGrid = null
 
 
-static func create(pos: Vector3) -> Barrel:
+## `scale` > 1 makes a silo: bigger blast, more points, same fuse.
+static func create(pos: Vector3, scale := 1.0) -> Barrel:
 	var b := Barrel.new()
-	b.mass = 2.0
+	b.mass = 2.0 * scale
+	b._scale = scale
 	var col := CollisionShape3D.new()
 	var cs := CylinderShape3D.new()
-	cs.radius = 0.42
-	cs.height = 1.0
+	cs.radius = 0.42 * scale
+	cs.height = 1.0 * scale
 	col.shape = cs
 	b.add_child(col)
 	var mi := MeshInstance3D.new()
 	mi.name = "Mesh"
 	var cm := CylinderMesh.new()
-	cm.top_radius = 0.42
-	cm.bottom_radius = 0.42
-	cm.height = 1.0
-	cm.radial_segments = 14
+	cm.top_radius = 0.42 * scale
+	cm.bottom_radius = 0.42 * scale
+	cm.height = 1.0 * scale
+	cm.radial_segments = 14 if scale < 1.5 else 20
 	mi.mesh = cm
-	mi.material_override = Palette.mat(Palette.BARREL)
+	mi.material_override = Palette.mat(Palette.BARREL if scale < 1.5 else Color("D9D4C0"))
 	b.add_child(mi)
 	var band := MeshInstance3D.new()
 	var bm := CylinderMesh.new()
-	bm.top_radius = 0.44
-	bm.bottom_radius = 0.44
-	bm.height = 0.12
-	bm.radial_segments = 14
+	bm.top_radius = 0.44 * scale
+	bm.bottom_radius = 0.44 * scale
+	bm.height = 0.12 * scale
+	bm.radial_segments = cm.radial_segments
 	band.mesh = bm
-	band.material_override = Palette.mat(Palette.BARREL_BAND)
+	band.material_override = Palette.mat(Palette.BARREL_BAND if scale < 1.5 else Palette.BARREL)
 	band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	b.add_child(band)
-	b.position = pos + Vector3(0, 0.5, 0)
+	b.position = pos + Vector3(0, 0.5 * scale, 0)
 	return b
 
 
@@ -90,6 +93,6 @@ func _physics_process(dt: float) -> void:
 
 func _detonate() -> void:
 	_blown = true
-	Game.add(300, true, global_position)
-	detonated.emit(global_position, 5.5, 1.5)
+	Game.add(300 if _scale < 1.5 else 800, true, global_position)
+	detonated.emit(global_position, 5.5 * sqrt(_scale), 1.5 * sqrt(_scale))
 	queue_free()
