@@ -5,6 +5,7 @@ extends Node
 const LAND := Color("DACBAE")
 const ROAD := Color("ECE3CA")
 const SIDEWALK := Color("E4DED2")
+const ASPHALT := Color("B9B4A8")
 const DASH := Color("D9D4C0")
 const DIRT := Color("CDB58A")
 const GRASS := Color("BCD39A")

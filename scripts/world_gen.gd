@@ -91,6 +91,29 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 					squad_lots.append(lot)
 				else:
 					open_lots.append(lot)
+			"downtown":
+				# Towers and offices (compound/base candidates), shop rows, parking
+				# structures, a couple of fuel depots, plazas. Verticality is the point.
+				if r < 0.12:
+					_structure(world, rng, fg, cover, lot, TOWER, false, stats)
+					house_lots.append(lot)
+				elif r < 0.32:
+					_structure(world, rng, fg, cover, lot, OFFICE, not station_done, stats)
+					if station_done:
+						house_lots.append(lot)
+					station_done = true
+				elif r < 0.50:
+					_structure(world, rng, fg, cover, lot, SHOPS, false, stats)
+				elif r < 0.58:
+					_parking(world, rng, fg, cover, lot, stats)
+				elif r < 0.66 and depots < max_depots:
+					depots += 1
+					_depot(world, rng, fg, cover, lot, stats)
+					squad_lots.append(lot)
+				elif r < 0.84:
+					_plaza(world, rng, fg, cover, lot, stats)
+				else:
+					open_lots.append(lot)
 			_:
 				if r < 0.55:
 					_house(world, rng, fg, cover, lot, not station_done, stats)
@@ -137,7 +160,9 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		lzs.append(lz)
 	for lot in open_lots:
 		if not lot in lzs:
-			if recipe == "industrial":
+			if recipe == "downtown":
+				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.ASPHALT)
+			elif recipe == "industrial":
 				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
 				if rng.randf() < 0.4:
 					_tree(world, rng, fg, lot + Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(-3.0, 3.0)))
@@ -362,9 +387,9 @@ static func _prop(world: Node3D, size: Vector3, pos: Vector3, color: Color, mass
 
 
 static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_door: bool,
-		high := false, door_only := false) -> void:
+		high := false, door_only := false, band := false) -> void:
 	var length := size.x if along_x else size.z
-	var n := maxi(1, int(length / 1.8))
+	var n := maxi(1, int(length / (1.2 if band else 1.8)))
 	@warning_ignore("integer_division")
 	var door_i := n / 2
 	for i in n:
@@ -375,6 +400,8 @@ static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		var s := Vector3(0.9, 2.0, 0.06) if is_door else (Vector3(0.9, 0.5, 0.06) if high else Vector3(0.7, 0.9, 0.06))
+		if band and not is_door:
+			s = Vector3(length / n - 0.25, size.y * 0.55, 0.06)   # curtain-wall glazing
 		if is_door and high:
 			s = Vector3(2.2, 2.4, 0.06)   # loading-bay door
 		if not along_x:
@@ -382,7 +409,7 @@ static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_
 		bm.size = s
 		mi.mesh = bm
 		mi.material_override = Palette.mat(Palette.DOOR if is_door else Palette.GLASS)
-		var y := (-size.y * 0.5 + s.y * 0.5) if is_door else (size.y * 0.25 if high else 0.2)
+		var y := (-size.y * 0.5 + s.y * 0.5) if is_door else (size.y * 0.25 if high else (0.1 if band else 0.2))
 		var off := (size.z * 0.5 + 0.03) if along_x else (size.x * 0.5 + 0.03)
 		mi.position = Vector3(t * length, y, side * off) if along_x else Vector3(side * off, y, t * length)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -410,6 +437,27 @@ const FACTORY := {
 	"walls": [Color("B8513F"), Color("A0564A"), Color("9E9A90"), Color("B9AE9C")],
 	"roofs": [Color("3F4A52"), Color("56656D")],
 }
+const TOWER := {
+	"w": Vector2(4.8, 5.8), "d": Vector2(4.8, 5.8), "floors": Vector2i(3, 5), "floor_h": 2.8,
+	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.4,
+	"pillar": 0.55, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(0, 2), "barrels": 0.1,
+	"walls": [Color("6E7E88"), Color("8FA3AD"), Color("C8C2B4"), Color("5E6A70")],
+	"roofs": [Color("3F4A52"), Color("56656D")],
+}
+const OFFICE := {
+	"w": Vector2(6.4, 7.8), "d": Vector2(4.8, 6.0), "floors": Vector2i(2, 3), "floor_h": 2.8,
+	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.2,
+	"pillar": 0.5, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(1, 2), "barrels": 0.15,
+	"walls": [Color("D9D4C0"), Color("B9AE9C"), Color("8FA3AD"), Color("E8E2D6")],
+	"roofs": [Color("56656D"), Color("7B848A")],
+}
+const SHOPS := {
+	"w": Vector2(7.6, 8.6), "d": Vector2(3.6, 4.4), "floors": Vector2i(1, 1), "floor_h": 2.9,
+	"roof": "flat", "windows": "band", "chimney": "", "hp": 1.0,
+	"pillar": 0.45, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(1, 2), "barrels": 0.2,
+	"walls": [Color("C9503F"), Color("E8A33A"), Color("3F6E91"), Color("6E8A4E"), Color("F4F1EA")],
+	"roofs": [Color("5E5A55"), Color("56656D")],
+}
 const BUNKER := {
 	"w": Vector2(5.6, 6.4), "d": Vector2(4.6, 5.2), "floors2": 0.0, "floor_h": 2.2,
 	"roof": "slab", "windows": false, "chimney": "", "hp": 2.6,
@@ -433,7 +481,10 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 		var t := w
 		w = d
 		d = t
-	var floors := 2 if rng.randf() < float(spec["floors2"]) else 1
+	var floors := 2 if rng.randf() < float(spec.get("floors2", 0.0)) else 1
+	if spec.has("floors"):
+		var fr: Vector2i = spec["floors"]
+		floors = rng.randi_range(fr.x, fr.y)
 	var fh: float = spec["floor_h"]
 	var pillar: float = spec["pillar"]
 	var wall_t: float = spec["wall_t"]
@@ -445,11 +496,14 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 	var roof_style: String = spec["roof"]
 	var windows: Variant = spec["windows"]
 	var plain_windows := windows is bool and bool(windows)
-	var high_windows := windows is String
+	var high_windows := windows is String and String(windows) == "high"
+	var band_windows := windows is String and String(windows) == "band"
 
 	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
 	if String(spec["yard"]) == "concrete":
 		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
+	elif String(spec["yard"]) == "asphalt":
+		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.ASPHALT)
 	var b := Building.new()
 	b.position = lot
 	b.half_extents = Vector2(w, d) * 0.5
@@ -476,6 +530,8 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 				_windows(wall, wsize, sz, true, door)
 			elif high_windows:
 				_windows(wall, wsize, sz, true, door, true)
+			elif band_windows:
+				_windows(wall, wsize, sz, true, door, false, false, true)
 			elif door:
 				_windows(wall, wsize, sz, true, true, false, true)   # door only
 		for sx in [-1, 1]:
@@ -486,6 +542,8 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 				_windows(wall, wsize, sx, false, false)
 			elif high_windows:
 				_windows(wall, wsize, sx, false, false, true)
+			elif band_windows:
+				_windows(wall, wsize, sx, false, false, false, false, true)
 		_chunk(b, Chunk.Kind.SLAB, f, Vector3(w, 0.3, d), Vector3(0, y0 + fh + 0.15, 0),
 			wall_c.darkened(0.2), 5.0 * hpm, 1.3 * hpm)
 
@@ -495,6 +553,9 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 		"house":
 			_chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(0.5, 1.3, 0.5),
 				Vector3(w * 0.25, top + roof_h * 0.6 + 0.3, 0), Palette.TRUNK, 1.0, 0.5)
+		"ac":
+			_chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(1.2, 0.7, 1.0),
+				Vector3(-w * 0.2, top + roof_h + 0.35, d * 0.15), Color("A9B4B8"), 1.2, 0.5)
 		"stack":
 			var st := _chunk(b, Chunk.Kind.DECOR, floors - 1, Vector3(1.1, 5.0, 1.1),
 				Vector3(-w * 0.5 + 0.9, top + 2.5, d * 0.5 - 0.9), Color("8E8C84"), 3.0, 0.9)
@@ -528,6 +589,13 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 				var sx := -1.0 if rng.randf() < 0.5 else 1.0
 				var sz := -1.0 if rng.randf() < 0.5 else 1.0
 				_tree(world, rng, fg, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
+		"asphalt":
+			# Street trees in planters at the road-side corners; planters are cover.
+			for sx: float in [-1.0, 1.0]:
+				var p := lot + Vector3(sx * (yard - 0.6), 0.25, yard - 0.6)
+				var planter := _prop(world, Vector3(1.2, 0.5, 1.2), p, Palette.SIDEWALK, 2.0, 0.8, false)
+				cover.add(p + Vector3(0, -0.25, -0.9), planter)
+				_tree(world, rng, fg, p + Vector3(0, -0.25, 0))
 		"concrete":
 			# Pallet stacks along one side: cover for whoever works here.
 			var sx := -1.0 if rng.randf() < 0.5 else 1.0
@@ -638,6 +706,58 @@ static func _roof(b: Building, style: String, w: float, d: float, top: float, c:
 	b.register(roof)
 	b.add_child(roof)
 	return roof_h
+
+
+## Parking structure: two open decks on six pillars, cars on the ground floor.
+## No walls, so the Jenga rule is pillars only; collapses in one piece.
+static func _parking(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.ASPHALT)
+	var w := 8.0
+	var d := 6.0
+	var fh := 2.4
+	var b := Building.new()
+	b.position = lot
+	b.half_extents = Vector2(w, d) * 0.5
+	world.add_child(b)
+	b.add_to_group("buildings")
+	var c := Color("A9A58F")
+	for f in 2:
+		var yc := f * fh + fh * 0.5
+		for sx in [-1, 0, 1]:
+			for sz in [-1, 1]:
+				var pil := _chunk(b, Chunk.Kind.PILLAR, f, Vector3(0.5, fh, 0.5),
+					Vector3(sx * (w * 0.5 - 0.3), yc, sz * (d * 0.5 - 0.3)), c.darkened(0.15), 3.0, 1.0)
+				if f == 0 and sx != 0:
+					cover.add(lot + Vector3(sx * (w * 0.5 + 0.7), 0, sz * (d * 0.5 + 0.7)), pil)
+		_chunk(b, Chunk.Kind.SLAB, f, Vector3(w, 0.35, d), Vector3(0, f * fh + fh + 0.17, 0), c, 7.0, 1.4)
+		for sz: float in [-1.0, 1.0]:   # deck parapets
+			_chunk(b, Chunk.Kind.DECOR, f, Vector3(w, 0.5, 0.15), Vector3(0, f * fh + fh + 0.6, sz * (d * 0.5 - 0.08)), c.darkened(0.1), 1.0, 0.5)
+	stats["buildings"] = int(stats["buildings"]) + 1
+	var cols: Array[Color] = [Color("3F6E91"), Color("C9503F"), Color("E8E2D6"), Color("E8A33A"), Color("3A3330")]
+	for i in rng.randi_range(2, 4):
+		var p := lot + Vector3(-2.6 + i * 1.7, 0.4, rng.randf_range(-1.2, 1.2))
+		_prop(world, Vector3(1.4, 0.8, 3.2), p, cols[rng.randi() % cols.size()], 2.5, 0.7)
+	for k in rng.randi_range(0, 1):
+		var pos := lot + Vector3(rng.randf_range(-3.0, 3.0), 0, d * 0.5 + 1.3)
+		world.add_child(Soldier.create(Soldier.Role.INFANTRY, pos))
+		stats["soldiers"] = int(stats["soldiers"]) + 1
+
+
+## Downtown plaza: paved, a few planters and benches, people milling.
+static func _plaza(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
+	for i in rng.randi_range(2, 3):
+		var a := rng.randf() * TAU
+		var p := lot + Vector3(cos(a), 0, sin(a)) * rng.randf_range(1.5, 3.4)
+		var planter := _prop(world, Vector3(1.2, 0.5, 1.2), p + Vector3(0, 0.25, 0), Palette.SIDEWALK, 2.0, 0.8, false)
+		cover.add(p + Vector3(-cos(a), 0, -sin(a)) * 0.9, planter)
+		_tree(world, rng, fg, p)
+	for k in rng.randi_range(0, 2):
+		var pos := lot + Vector3(rng.randf_range(-3.5, 3.5), 0, rng.randf_range(-3.5, 3.5))
+		world.add_child(Soldier.create(Soldier.Role.INFANTRY, pos))
+		stats["soldiers"] = int(stats["soldiers"]) + 1
 
 
 ## Shipping-container yard: stacked boxes, every one a cover point.
