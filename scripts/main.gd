@@ -8,7 +8,6 @@ enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON, HOWITZER, GUN_RUN, THERMITE }
 
 const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
-const THERMITE_R := 1.2          # contact radius: the roof it hits and whatever is just under
 const HOWITZER_SHELLS := 3
 const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m) when HOWITZER_WALK is 0
 const HOWITZER_WALK := 3.5       # m between shells, walking up the screen (0 = random cluster)
@@ -141,9 +140,9 @@ func _smoke_test() -> void:
 		elif n is Gunship:
 			(n as Gunship).destroy(tgt, 0.1)
 	var th := ThermiteDrone.launch_thermite(self, _edge_point_toward(tgt), tgt)
-	th.impact.connect(_on_thermite_impact)
-	th.impact.connect(func(p: Vector3) -> void: print("[smoke] thermite impact ", p))
-	await get_tree().create_timer(4.0).timeout
+	th.drip.connect(_on_thermite_drip)
+	await get_tree().create_timer(9.0).timeout
+	print("[smoke] thermite drips landed: ", _drips)
 	var burning := 0
 	for c in get_tree().get_nodes_in_group("chunks"):
 		if (c as Chunk).burning:
@@ -493,7 +492,7 @@ func _fire_at(screen: Vector2) -> void:
 			return
 		if weapon == Weapon.THERMITE:
 			var t := ThermiteDrone.launch_thermite(self, _edge_point_toward(p), p)
-			t.impact.connect(_on_thermite_impact)
+			t.drip.connect(_on_thermite_drip)
 			return
 		var d := Drone.launch(self, _edge_point_toward(p), p)
 		d.impact.connect(_on_drone_impact)
@@ -669,43 +668,37 @@ func _on_drone_impact(pos: Vector3) -> void:
 	explode(pos, 2.2, 0.75)
 
 
-## Thermite: no crater, no real blast. Everything flammable within reach
-## catches and burns through fast (the roof it landed on first), fuses light,
-## the ground under it burns. Concrete (non-flammable chunks) shrugs it off.
-func _on_thermite_impact(pos: Vector3) -> void:
-	ExplosionFX.spawn(self, pos, 1.0)
-	Sfx.play("pop", -2.0, 0.1)
-	Sfx.play("rumble", -12.0, 0.2)
-	shake = maxf(shake, 0.08)
-	var space := get_world_3d().direct_space_state
-	var q := PhysicsShapeQueryParameters3D.new()
-	var s := SphereShape3D.new()
-	s.radius = THERMITE_R
-	q.shape = s
-	q.transform = Transform3D(Basis(), pos)
-	q.collide_with_areas = false
-	q.exclude = [fire_grid.terrain.body.get_rid(), _outer_ground.get_rid()]
-	var lit := 0
-	for h in space.intersect_shape(q, 256):
-		var b: Object = h["collider"]
-		if b is Chunk:
-			var c := b as Chunk
-			if c.flammable and not c.burning:
-				lit += 1
-			c.ignite(true)
-		elif b is Soldier:
-			var sol := b as Soldier
-			if not sol.down:
-				var dir := sol.global_position - pos
-				dir.y = 0.0
-				dir = dir.normalized() if dir.length() > 0.2 else Vector3(1, 0, 0)
-				sol.knock(dir * 5.0 + Vector3.UP * 5.0)
-		elif b is Barrel:
-			(b as Barrel).light(0.4)
-	if pos.y <= 2.5:
-		fire_grid.ignite(pos, 1.5)
-	if lit > 0:
-		hud.toast("BURN THROUGH", Color("FF8A2A"))
+## One thermite droplet landed. Whatever it touched burns fast and spreads
+## (Chunk.ignite(fast)); fuses light; bare ground catches. Concrete
+## (non-flammable chunks) shrugs it off. Deliberately not `explode`.
+var _drips := 0
+
+func _on_thermite_drip(pos: Vector3, hit: Object) -> void:
+	if world == null:
+		return
+	_drips += 1
+	if _drips % 4 == 1:
+		Sfx.play("pop", -14.0, 0.2)
+	if hit is Chunk:
+		var c := hit as Chunk
+		var fresh := c.flammable and not c.burning and not c.released
+		c.ignite(true)
+		if fresh and _drips % 3 == 1:
+			hud.toast("BURN THROUGH", Color("FF8A2A"))
+	elif hit is Barrel:
+		(hit as Barrel).light(0.4)
+		hud.toast("FUSE LIT", Color("E8742F"))
+	elif hit is Soldier:
+		var sol := hit as Soldier
+		if not sol.down:
+			sol.knock(Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * 4.0 + Vector3.UP * 5.0)
+		fire_grid.ignite(pos, 0.6)
+	elif hit is AaTurret or hit is Heli:
+		Sfx.play("zap", -12.0)   # armour: sparks
+	else:
+		fire_grid.ignite(pos, 0.9)
+	if _drips % 2 == 0:
+		ExplosionFX.spawn(self, pos, 0.45)
 
 
 ## Area weapon: three Hellfire-class shells walk across a ~7 m patch, half a
