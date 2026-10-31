@@ -1,6 +1,6 @@
 # Blow It Up — Handoff
 
-> Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs) plus this file; source of truth for behaviour is the code.
+> Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs, now in the repo) plus this file; source of truth for behaviour is the code.
 
 **Last updated:** 2026-10-30 · **Project:** `~/blowitup` · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
 
@@ -93,15 +93,15 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Marketing material generator.
-2. **Terrain v2 (craters)** — replace flat MultiMesh tiles with a vertex-coloured heightmap `ArrayMesh` + `HeightMapShape3D`. Craters = lower vertices in radius, depth by intensity (drone scuff → Hellfire ~0.6 m → Tomahawk ~1.5 m with raised rim), re-upload. Debris/ragdolls roll in. Fire colours move to vertex colours. Gentle base undulation like Meadowvale.
-3. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
-4. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
-5. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
-6. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
-7. **Daily seed + best score** (`user://`). Cheap retention.
-8. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
-9. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+1. **Terrain v2 (craters)** — replace flat MultiMesh tiles with a vertex-coloured heightmap `ArrayMesh` + `HeightMapShape3D`. Craters = lower vertices in radius, depth by intensity (drone scuff → Hellfire ~0.6 m → Tomahawk ~1.5 m with raised rim), re-upload. Debris/ragdolls roll in. Fire colours move to vertex colours. Gentle base undulation like Meadowvale. Replaces the scorch disc.
+2. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges, craters. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
+3. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
+4. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+5. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
+6. **Daily seed + best score** (`user://`). Cheap retention.
+7. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+8. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+9. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
 10. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
 11. **Perf pass** only if the device readout says so (see §5).
 
@@ -113,5 +113,6 @@ scripts/
 
 ## 8. Session log
 
+- **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.
 - **2026-10-30 (late)** — Smoke pass (soft sprites, fireball + column). Squads, Terrain v2/craters added to plan after on-device feedback.
 - **2026-10-30** — From empty project to playable on-device vertical slice: world gen, Jenga, fire, soldiers, drones, strikes, AA, HVT/sniper/heli, tokens, SFX, pop-ups, result panel, iOS export. Pan direction fixed. This doc created.
