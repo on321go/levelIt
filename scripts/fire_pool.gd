@@ -10,6 +10,25 @@ const MAX_ATTACHED := 60
 static var active_attached := 0
 static var _mat: ParticleProcessMaterial = null
 static var _draw: QuadMesh = null
+static var _soft: GradientTexture2D = null
+
+
+## Procedural soft round puff sprite shared by every particle system.
+static func soft_sprite() -> GradientTexture2D:
+	if _soft == null:
+		_soft = GradientTexture2D.new()
+		_soft.width = 64
+		_soft.height = 64
+		_soft.fill = GradientTexture2D.FILL_RADIAL
+		_soft.fill_from = Vector2(0.5, 0.5)
+		_soft.fill_to = Vector2(0.5, 0.0)
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.45, Color(1, 1, 1, 0.9))
+		g.add_point(0.8, Color(1, 1, 1, 0.25))
+		_soft.gradient = g
+	return _soft
 
 var _free: Array[GPUParticles3D] = []
 var _used: Dictionary = {}
@@ -84,10 +103,11 @@ static func make_flame(flame_scale: float = 1.0, counted := true) -> GPUParticle
 		m.vertex_color_use_as_albedo = true
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 		m.disable_receive_shadows = true
+		m.albedo_texture = soft_sprite()
 		_draw.material = m
 	var p := GPUParticles3D.new()
-	p.amount = 18
-	p.lifetime = 0.9
+	p.amount = 22
+	p.lifetime = 1.0
 	p.local_coords = true
 	p.process_material = _mat
 	p.draw_pass_1 = _draw

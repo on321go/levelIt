@@ -27,7 +27,7 @@ Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below ar
 | HVT / sniper | ✅ | Compound damage → evacuate → heli called in (~5 s) → board → escape. Exposed → 25% time, scope cam with look-lag, 3 rounds, 0.75 m assist, 12 s window. Heli is shootable → HVT stranded. HVT blast-immune while sheltered (flushes instead). |
 | Mission end | ✅ | TARGET ELIMINATED / HVT ESCAPED panel, score, wrecked %. NEXT MAP / KEEP WRECKING. |
 | Audio | ✅ | 14 procedurally synthesised sounds in `sfx.gd`; no assets. |
-| Feedback | ✅ | Floating `+N` Label3D pop-ups for ≥100-pt events, chain toasts, camera shake, perf readout top-right. |
+| Feedback | ✅ | Floating `+N` Label3D pop-ups for ≥100-pt events, chain toasts, camera shake, perf readout top-right. Blast FX = soft-sprite fireball + lingering turbulent smoke column (placeholder scorch disc until Terrain v2). |
 | Export | ✅ | `export_presets.cfg` iOS preset (team QDDDA27M89, `com.josemv3.blowitup`). Export to `~/blowitup-ios/blowitup.ipa` → open `.xcodeproj` → Run. ETC2/ASTC import is on. |
 
 ## 3. Architecture (read this before touching code)
@@ -79,6 +79,7 @@ scripts/
 - **Heli flies in on demand** and is shootable; stranding the HVT is a valid outcome.
 - **HVT sheltered = blast-proof** so the designed path (flush → snipe) isn't skipped by bombing the house.
 - **Portrait** confirmed on device. Narrow but fine.
+- **Smoke was blocky by omission, not style.** Now soft procedural sprites; still no texture files.
 - **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
 
 ## 5. Known issues / tech debt
@@ -93,14 +94,16 @@ scripts/
 ## 6. Next (ordered)
 
 1. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Marketing material generator.
-2. **Recon pulse** — a cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
-3. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
-4. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
-5. **Daily seed + best score** (`user://`). Cheap retention.
-6. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
-7. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
-8. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
-9. **Perf pass** only if the device readout says so (see §5).
+2. **Terrain v2 (craters)** — replace flat MultiMesh tiles with a vertex-coloured heightmap `ArrayMesh` + `HeightMapShape3D`. Craters = lower vertices in radius, depth by intensity (drone scuff → Hellfire ~0.6 m → Tomahawk ~1.5 m with raised rim), re-upload. Debris/ragdolls roll in. Fire colours move to vertex colours. Gentle base undulation like Meadowvale.
+3. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
+4. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
+5. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+6. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
+7. **Daily seed + best score** (`user://`). Cheap retention.
+8. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+9. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+10. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
+11. **Perf pass** only if the device readout says so (see §5).
 
 ## 7. How to run / ship
 
@@ -110,4 +113,5 @@ scripts/
 
 ## 8. Session log
 
+- **2026-10-30 (late)** — Smoke pass (soft sprites, fireball + column). Squads, Terrain v2/craters added to plan after on-device feedback.
 - **2026-10-30** — From empty project to playable on-device vertical slice: world gen, Jenga, fire, soldiers, drones, strikes, AA, HVT/sniper/heli, tokens, SFX, pop-ups, result panel, iOS export. Pan direction fixed. This doc created.
