@@ -261,7 +261,7 @@ static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 	for k in rng.randi_range(1, 2):
 		var sx := -1.0 if rng.randf() < 0.5 else 1.0
 		var sz := -1.0 if rng.randf() < 0.5 else 1.0
-		_tree(world, rng, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
+		_tree(world, rng, fg, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
 
 	var count := 4 if station else rng.randi_range(1, 2)
 	for k in count:
