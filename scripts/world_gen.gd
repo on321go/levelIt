@@ -17,6 +17,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var max_bases: int = mission.get("bases", 3)
 	var max_depots: int = mission.get("depots", 3)
 	var with_gunship: bool = mission.get("gunship", true)
+	var with_tankers: bool = mission.get("tankers", false)
+	var with_apc: bool = mission.get("apc", false)
 	var stats := {"buildings": 0, "soldiers": 0, "barrels": 0}
 	var hvts: Array[Hvt] = []
 	var compounds: Array[Vector3] = []
@@ -136,14 +138,18 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		stats["soldiers"] = int(stats["soldiers"]) + bsq.members.size()
 		# Bases are AA areas: the turret covers the garrison and the motor pool.
 		world.add_child(AaTurret.create(lot + Vector3(-CELL * 0.42, 0, -CELL * 0.42)))
-		# Troop truck parked on the nearest road (the motor pool), patrolling a
-		# 6-man detachment out along the road grid and back.
+		# Troop truck (or, in Industrial, every other base gets an APC) parked on
+		# the nearest road (the motor pool), patrolling a detachment out along
+		# the road grid and back.
 		var ppos: Vector3 = roads.snap(lot)["pos"]
-		var det := Squad.create(world, cover, ppos, 6, cpos)
+		var apc := with_apc and bases % 2 == 1
+		var det := Squad.create(world, cover, ppos, 8 if apc else 6, cpos)
 		stats["soldiers"] = int(stats["soldiers"]) + det.members.size()
-		trucks.append(Vehicle.create(world, cover, ppos, roads, det))
+		trucks.append(Vehicle.create(world, cover, ppos, roads, det, Vehicle.Kind.APC if apc else Vehicle.Kind.TROOP))
 		bases += 1
 	_assign_patrol_dirs(trucks, roads)
+	if with_tankers:
+		_convoy(world, cover, roads, 3)
 	for h in hvts:
 		var hp := h.compound.global_position
 		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
@@ -161,6 +167,24 @@ static func _nearest(p: Vector3, pts: Array[Vector3]) -> Vector3:
 			bd = d
 			best = q
 	return best
+
+
+## Fuel tanker convoy: n tankers nose-to-tail at one end of the central road,
+## running to the other end and back, in step (same distance, fixed dwell).
+static func _convoy(world: Node3D, cover: CoverRegistry, roads: RoadNet, n: int) -> void:
+	var line: float = roads.xs[0]
+	var tankers: Array[Vehicle] = []
+	# Every tanker drives the same distance so the nose-to-tail spacing holds.
+	var run := roads.reach * 2.0 - 6.0 - (n - 1) * 7.0
+	for i in n:
+		var park := Vector3(line, 0, -roads.reach + 3.0 + i * 7.0)
+		var v := Vehicle.create(world, cover, park, roads, null, Vehicle.Kind.TANKER)
+		v.patrol_dir = 1
+		v.patrol_range = Vector2(run, run)
+		v._t = 12.0
+		tankers.append(v)
+	for v in tankers:
+		v.convoy = tankers
 
 
 ## Trucks sharing a road patrol away from each other: the one with the lowest

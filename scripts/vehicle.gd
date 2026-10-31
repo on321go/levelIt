@@ -12,6 +12,10 @@ extends Node3D
 signal detonated(pos: Vector3, radius: float, power: float)
 
 enum State { PARKED, BOARDING, DRIVE }
+## TROOP: canvas-back truck with a 6-man detachment, fuel tank pops (+1 token).
+## TANKER: no squad, big fuel burst; runs in a convoy that stops together.
+## APC: armoured (Hellfire-gated), 8 men, no fuel burst; its flanks are cover.
+enum Kind { TROOP, TANKER, APC }
 
 # --- tuning knobs -----------------------------------------------------------
 const SPEED := 6.5
@@ -21,10 +25,14 @@ const STOP_DWELL := Vector2(20.0, 40.0)     # parked at a destination
 const BLAST_DWELL := Vector2(15.0, 25.0)    # parked after a blast forced a stop
 const BLAST_STOP_R := 12.0                  # a blast this close stops a moving truck
 const PATROL_RANGE := Vector2(14.0, 22.0)   # how far from home a patrol point may be
+const TANKER_DWELL := 10.0                  # fixed so a convoy stays in step
 const WAYPOINT_R := 0.3
 # ---------------------------------------------------------------------------
 
 var state: State = State.PARKED
+var kind: Kind = Kind.TROOP
+var convoy: Array[Vehicle] = []  # tankers: mates that stop when any of us is shot at
+var patrol_range := PATROL_RANGE
 var squad: Squad = null
 var park_pos := Vector3.ZERO
 var roads: RoadNet = null
@@ -41,8 +49,9 @@ var _cover: CoverRegistry = null
 var _fire_grid: FireGrid = null
 
 
-static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: RoadNet, sq: Squad) -> Vehicle:
+static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: RoadNet, sq: Squad, k: Kind = Kind.TROOP) -> Vehicle:
 	var v := Vehicle.new()
+	v.kind = k
 	v._cover = cover
 	v.park_pos = park
 	v.roads = net
@@ -51,12 +60,16 @@ static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: Road
 	v.add_to_group("barrels")   # Main connects `detonated` for everything in this group
 	v.add_to_group("vehicles")
 	world.add_child(v)
-	v._build()
+	match k:
+		Kind.TANKER: v._build_tanker()
+		Kind.APC: v._build_apc()
+		_: v._build()
 	v._face(v._patrol_point() - park)
 	v.state = State.PARKED
 	v._t = randf_range(FIRST_DWELL.x, FIRST_DWELL.y)
-	sq.vehicle = v
-	sq.deploy_at(v.global_position, v._heading)
+	if sq:
+		sq.vehicle = v
+		sq.deploy_at(v.global_position, v._heading)
 	v._add_flank_cover()
 	return v
 
@@ -89,19 +102,7 @@ func _build() -> void:
 	# Forward is -Z (Godot convention), matching _face().
 	_chassis = _part(Vector3(1.7, 0.45, 3.8), Vector3(0, 0.6, 0), Palette.ARMY_PANTS, 6.0, 1.3)
 	_chassis.lost.connect(_on_chassis_lost)
-	for sx: float in [-1.0, 1.0]:
-		for sz: float in [-1.25, 1.25]:
-			var w := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.38
-			cm.bottom_radius = 0.38
-			cm.height = 0.3
-			cm.radial_segments = 10
-			w.mesh = cm
-			w.rotation_degrees = Vector3(0, 0, 90)
-			w.position = Vector3(sx * 0.85, -0.22, sz)
-			w.material_override = Palette.mat(Palette.GLASS)
-			_chassis.add_child(w)
+	_wheels(_chassis, [-1.25, 1.25])
 	var cab := _part(Vector3(1.6, 0.95, 1.3), Vector3(0, 1.3, -1.15), Palette.ARMY, 3.0, 0.8)
 	var glass := MeshInstance3D.new()
 	var gb := BoxMesh.new()
@@ -111,6 +112,81 @@ func _build() -> void:
 	glass.material_override = Palette.mat(Palette.GLASS)
 	cab.add_child(glass)
 	_part(Vector3(1.6, 1.0, 2.2), Vector3(0, 1.33, 0.7), Palette.HELMET, 2.5, 0.6)
+
+
+func _wheels(parent: Node3D, zs: Array[float], y := -0.22) -> void:
+	for sx: float in [-1.0, 1.0]:
+		for sz in zs:
+			var w := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.38
+			cm.bottom_radius = 0.38
+			cm.height = 0.3
+			cm.radial_segments = 10
+			w.mesh = cm
+			w.rotation_degrees = Vector3(0, 0, 90)
+			w.position = Vector3(sx * 0.85, y, sz)
+			w.material_override = Palette.mat(Palette.GLASS)
+			parent.add_child(w)
+
+
+func _build_tanker() -> void:
+	_chassis = _part(Vector3(1.7, 0.4, 4.6), Vector3(0, 0.55, 0), Palette.SCORCH, 6.0, 1.0)
+	_chassis.lost.connect(_on_chassis_lost)
+	_wheels(_chassis, [-1.7, 0.3, 1.5])
+	var cab := _part(Vector3(1.6, 0.95, 1.2), Vector3(0, 1.25, -1.7), Palette.BARREL_BAND, 3.0, 0.8)
+	var glass := MeshInstance3D.new()
+	var gb := BoxMesh.new()
+	gb.size = Vector3(1.3, 0.4, 0.06)
+	glass.mesh = gb
+	glass.position = Vector3(0, 0.15, -0.63)
+	glass.material_override = Palette.mat(Palette.GLASS)
+	cab.add_child(glass)
+	# The tank itself: a Chunk so it's hittable, dressed as a cylinder.
+	var tank := _part(Vector3(1.5, 1.4, 2.9), Vector3(0, 1.45, 0.55), Palette.BARREL, 4.0, 0.7)
+	var mi := tank.get_node("Mesh") as MeshInstance3D
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.75
+	cyl.bottom_radius = 0.75
+	cyl.height = 2.9
+	cyl.radial_segments = 14
+	mi.mesh = cyl
+	mi.rotation_degrees = Vector3(90, 0, 0)
+	for z: float in [-0.9, 0.9]:
+		var band := MeshInstance3D.new()
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.78
+		bm.bottom_radius = 0.78
+		bm.height = 0.18
+		bm.radial_segments = 14
+		band.mesh = bm
+		band.rotation_degrees = Vector3(90, 0, 0)
+		band.position = Vector3(0, 0, z)
+		band.material_override = Palette.mat(Palette.BARREL_BAND)
+		tank.add_child(band)
+
+
+func _build_apc() -> void:
+	# Low armoured hull; tougher than a truck (a Dart can't crack the chassis).
+	_chassis = _part(Vector3(2.0, 0.6, 4.2), Vector3(0, 0.65, 0), Palette.ARMY_PANTS, 9.0, 1.5)
+	_chassis.lost.connect(_on_chassis_lost)
+	_wheels(_chassis, [-1.5, -0.5, 0.5, 1.5], -0.25)
+	var hull := _part(Vector3(1.8, 0.8, 3.4), Vector3(0, 1.35, 0.1), Palette.ARMY, 5.0, 1.2)
+	var slit := MeshInstance3D.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(1.2, 0.14, 0.06)
+	slit.mesh = sb
+	slit.position = Vector3(0, 0.2, -1.73)
+	slit.material_override = Palette.mat(Palette.GLASS)
+	hull.add_child(slit)
+	var turret := _part(Vector3(0.9, 0.45, 0.9), Vector3(0, 1.98, -0.3), Palette.HELMET, 1.5, 0.8)
+	var gun := MeshInstance3D.new()
+	var gm := BoxMesh.new()
+	gm.size = Vector3(0.12, 0.12, 1.4)
+	gun.mesh = gm
+	gun.position = Vector3(0.2, 0.05, -0.9)
+	gun.material_override = Palette.mat(Palette.CHAR)
+	turret.add_child(gun)
 
 
 func _grid() -> FireGrid:
@@ -145,17 +221,23 @@ func _remove_flank_cover() -> void:
 	_flank_cover.clear()
 
 
-## A blast near a moving truck: stop and unload.
+## A blast near a moving truck: stop and unload. A convoy stops together.
 func on_blast(pos: Vector3) -> void:
 	if _dead or state != State.DRIVE:
 		return
-	if pos.distance_to(global_position) < BLAST_STOP_R:
+	var near := pos.distance_to(global_position) < BLAST_STOP_R
+	if not near:
+		for v in convoy:
+			if is_instance_valid(v) and not v._dead and pos.distance_to(v.global_position) < BLAST_STOP_R:
+				near = true
+				break
+	if near:
 		_unload(randf_range(BLAST_DWELL.x, BLAST_DWELL.y))
 
 
 func _unload(hold: float) -> void:
 	state = State.PARKED
-	_t = hold
+	_t = TANKER_DWELL if kind == Kind.TANKER else hold
 	if squad and is_instance_valid(squad):
 		squad.deploy_at(global_position, _heading)
 	_add_flank_cover()
@@ -172,16 +254,16 @@ func _board() -> void:
 ## A point PATROL_RANGE along the home road, in patrol_dir (or whichever way has room).
 func _patrol_point() -> Vector3:
 	if roads == null:
-		return park_pos + Vector3(0, 0, PATROL_RANGE.y)
+		return park_pos + Vector3(0, 0, patrol_range.y)
 	var sn := roads.snap(park_pos)
 	var x_road: bool = sn["x_road"]
 	var along := park_pos.z if x_road else park_pos.x
 	var dir := float(patrol_dir)
 	if patrol_dir == 0:
 		dir = 1.0 if randf() < 0.5 else -1.0
-		if absf(along + dir * PATROL_RANGE.x) > roads.reach:
+		if absf(along + dir * patrol_range.x) > roads.reach:
 			dir = -dir
-	var dist := randf_range(PATROL_RANGE.x, PATROL_RANGE.y)
+	var dist := randf_range(patrol_range.x, patrol_range.y)
 	var to := clampf(along + dir * dist, -roads.reach, roads.reach)
 	return Vector3(park_pos.x, 0, to) if x_road else Vector3(to, 0, park_pos.z)
 
@@ -250,10 +332,13 @@ func _on_chassis_lost(_c: Chunk) -> void:
 		squad.eject(global_position)
 	for c in _parts:
 		if is_instance_valid(c) and not c.released:
-			c.shatter(global_position + Vector3(0, -0.5, 0), 1.2)
-	Game.add(400, true, global_position + Vector3(0, 1.5, 0))
-	# Fuel tank: a beat later, so the chassis is already flying.
-	get_tree().create_timer(0.3, true, false, true).timeout.connect(func() -> void:
-		if is_inside_tree():
-			detonated.emit(global_position + Vector3(0, 0.4, 0), 4.0, 1.2))
+			c.shatter(global_position + Vector3(0, -0.5, 0), 1.2 if kind != Kind.APC else 0.8)
+	Game.add(400 if kind == Kind.TROOP else 500, true, global_position + Vector3(0, 1.5, 0))
+	if kind != Kind.APC:
+		# Fuel: a beat later, so the chassis is already flying. Tankers go big.
+		var r := 6.0 if kind == Kind.TANKER else 4.0
+		var pw := 1.5 if kind == Kind.TANKER else 1.2
+		get_tree().create_timer(0.3, true, false, true).timeout.connect(func() -> void:
+			if is_inside_tree():
+				detonated.emit(global_position + Vector3(0, 0.4, 0), r, pw))
 	get_tree().create_timer(16.0).timeout.connect(queue_free)
