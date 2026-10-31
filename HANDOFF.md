@@ -17,7 +17,7 @@ Verified on a physical iPhone 2026-10-31 (squads + trucks included; perf fine). 
 | System | State | Notes |
 |---|---|---|
 | Camera / input | ✅ | Ortho 30°/45°, default size 90, pinch/wheel 14–160. Pan direction fixed (finger-follows). Trackpad magnify gesture unreliable in editor — low priority. |
-| World gen | ✅ | 80 m, 10 m lots on road grid. House / grove / depot / meadow. One fire station (red roof, 4 engineers). One compound (unmarked; `WorldGen.MARK_COMPOUND` paints the roof white for debugging) + reserved open-lot LZ. |
+| World gen | ✅ | 80 m, 10 m lots on road grid. House / grove / depot / meadow. One fire station (red roof, 4 engineers). 1–3 compounds per map (Main rolls 40/40/20; `WorldGen.generate(..., hvt_count)`), each ≥ 2 cells from the others, unmarked (`WorldGen.MARK_COMPOUND` paints roofs white for debugging), each with its own reserved open-lot LZ, AA turret, helipad and escort. |
 | Buildings | ✅ | Pre-fractured: 4 pillars + 4 walls + slab per floor, prism roof, chimney. Frozen `RigidBody3D` chunks; lose half ground pillars (or all but one wall) → full release. |
 | Terrain | ✅ | `terrain.gd`: vertex-coloured heightmap `ArrayMesh` (0.75 m quads, flat facets, sRGB vertex colours) + `HeightMapShape3D`, 96 m (64 tiles). Craters by blast radius: drone scuff ≈0.2 m, Hellfire ≈0.55 m, Tomahawk ≈1.45 m; rim only on open ground (never in flattened lots/roads). Dips-only undulation (≤6 cm); lots/roads/LZ flattened; ramps to the −2.05 m outer plane past 42 m. Roads are terrain paint. Verified in editor 2026-10-30. |
 | Fire | ✅ | Tile CA (64×64 @ 1.5 m) with wind; colours painted onto the terrain. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
@@ -29,6 +29,7 @@ Verified on a physical iPhone 2026-10-31 (squads + trucks included; perf fine). 
 | Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
 | Strikes | ✅ | Hellfire r 3.5 (1 token), Tomahawk r 7 (4 tokens). Tokens: 6 max, start 1, 1 per 1 200 pts, +1 per barrel. |
 | AA turrets | ✅ | 14 m dome, 0.6 s lock. 60% of depots + always one at compound. 1.2 hp (Hellfire kills). |
+| Multi-HVT | 🧪 | `Main.hvts` array; `hvt` = the one the scope is on. HUD shows `HVT k/n` (+ fled count) under WRECKED. Mission ends when every HVT is killed or escaped; result = ALL TARGETS ELIMINATED / TARGETS k/n / ALL TARGETS ESCAPED (+ TARGETS line). A second HVT exposing during a window queues and opens 0.6 s after the first closes. One gunship per map over a random compound; squads bias to their nearest compound. Not yet in editor/device. |
 | HVT / sniper | ✅ | Compound damage → evacuate → heli called in (~5 s) → board → escape. Exposed → 25% time, scope cam with look-lag, 3 rounds, 0.75 m assist, 12 s window. Heli is shootable → HVT stranded. HVT blast-immune while sheltered (flushes instead). |
 | Mission end | ✅ | TARGET ELIMINATED / HVT ESCAPED panel, score, wrecked %. NEXT MAP / KEEP WRECKING. |
 | Audio | ✅ | 14 procedurally synthesised sounds in `sfx.gd`; no assets. |
@@ -75,6 +76,7 @@ scripts/
 - Objects find the fire grid via group `"fire_grid"`; Main finds things via groups `buildings`, `barrels` (Barrel **and** Vehicle: both emit `detonated`), `soldiers`, `squads`, `vehicles`, `drones`, `aa`, `hvt`, `heli`, `gunships`; squads find cover via `cover`. `WorldGen.generate` returns `stats["roads"]` (RoadNet) and `stats["gunship"]`.
 - `explode` → every Squad gets `on_blast` (suppression/attraction) and every Vehicle `on_blast` (stop & unload).
 - `Chunk.lost` signal fires on shatter/burn-through for owners that aren't a Building (Vehicle chassis).
+- `WorldGen.generate` returns `stats["hvts"]: Array[Hvt]` and `stats["compounds"]: Array[Vector3]` (no singular keys any more).
 - New map = `Main._regenerate(seed)`: frees `world`, `Game.reset()`, rebuilds, reconnects signals.
 
 **Conventions**
@@ -113,6 +115,7 @@ scripts/
 - **One road per truck.** Roads are 4 m wide and trucks are kinematic, so two on one road pass through each other. Patrol points are taken along the home road only; trucks sharing a road patrol away from each other. `RoadNet.route` (intersection hops) is kept for convoys later.
 - **Recon is a drone, not a button** (Joey, 2026-10-31). The first cut — a free full-map X-ray on a 12 s cooldown — worked but was overpowered: it removed the hunt. Now it costs a drone pip (recon vs. strike is a real choice), scans only ~20 m around the tap, and dies to AA like a Dart, so scanning the compound means dealing with the AA first. This is what lets the white-roof compound tell go away and multi-HVT work.
 - **The compound is unmarked.** The white roof was a placeholder tell; recon drones are now how you find the HVT. Remaining soft tells are intentional reads, not bugs: a lone AA turret in a house yard (bases also have one, so it's ambiguous), a 4-man escort instead of a 10–15 garrison, and the helipad on the adjacent open lot.
+- **Mission success = no HVT escaped.** Partial kills show as TARGETS k/n in amber; it still ends the run. Each HVT has its own LZ and heli so two evacuations can overlap; the scope handles one at a time and queues the other.
 - **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
 
 ## 5. Known issues / tech debt
@@ -138,7 +141,7 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+1. **Device pass on multi-HVT** — 2–3 compound maps: pacing (is 3 too long for a 3–5 min run?), two evacuations overlapping, HUD counter legibility, the queued second window.
 2. **Mission ladder** — Suburbs (done) → Industrial (bunkers, pipelines, **fuel tanker convoys**, **APC** as armoured mobile cover, Hellfire-gated) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT, **tank** that shells the LZ until killed). Each is mostly a new `world_gen` recipe + 1–2 new prop/vehicle types built on `vehicle.gd`; convoys reuse `RoadNet`.
 3. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
 4. **Daily seed + best score** (`user://`). Cheap retention.
@@ -159,7 +162,7 @@ scripts/
 
 ## 8. Session log
 
-- **2026-10-31** — Device pass of squads/trucks passed (perf fine). Trucks now route the road grid between bases' motor pools (`road_net.gd`); squad/truck tuning knobs hoisted to const blocks, values unchanged pending play. Patrol gunship (`gunship.gd` extends `Heli`): compound orbit, airborne AA dome, killed by tap-targeted airburst strikes or a sniper round. `explode` learned airbursts. Device pass: gunship and troops good; cross-map truck routing felt wrong (trucks off-screen, "stuck", appearing/vanishing) → reworked to home ↔ nearby patrol point, reach 30 m. Second device pass: trucks ghost-flickered when moving (kinematic bodies driven from `_process`) and passed through each other → moved to `_physics_process`, one road per truck with opposite directions when shared; verified on device. Recon pulse added (`recon.gd`, RECON button) → judged overpowered on device → reworked as `ReconDrone` (pip cost, 20 m scan, AA-killable); verified on device. Bigger maps + airport with taxiing/taking-off planes added to Next as a later item. White compound roof dropped (debug const `MARK_COMPOUND`).
+- **2026-10-31** — Device pass of squads/trucks passed (perf fine). Trucks now route the road grid between bases' motor pools (`road_net.gd`); squad/truck tuning knobs hoisted to const blocks, values unchanged pending play. Patrol gunship (`gunship.gd` extends `Heli`): compound orbit, airborne AA dome, killed by tap-targeted airburst strikes or a sniper round. `explode` learned airbursts. Device pass: gunship and troops good; cross-map truck routing felt wrong (trucks off-screen, "stuck", appearing/vanishing) → reworked to home ↔ nearby patrol point, reach 30 m. Second device pass: trucks ghost-flickered when moving (kinematic bodies driven from `_process`) and passed through each other → moved to `_physics_process`, one road per truck with opposite directions when shared; verified on device. Recon pulse added (`recon.gd`, RECON button) → judged overpowered on device → reworked as `ReconDrone` (pip cost, 20 m scan, AA-killable); verified on device. Bigger maps + airport with taxiing/taking-off planes added to Next as a later item. White compound roof dropped (debug const `MARK_COMPOUND`). Multi-HVT: 1–3 compounds per map with their own LZ/heli/escort, k/n HUD counter, mission ends when all resolved.
 - **2026-10-30 (late night)** — Squads (`squad.gd`, `cover.gd`): depot fire teams, 3 flagged bases with 10–15 green military patrolling, HVT escort that blocks sniper rounds; blasts attract/suppress. Troop trucks (`vehicle.gd`) ferrying detachments along roads, ejecting riders and detonating when killed; bases get AA. Vehicle roadmap (gunship → tanker/APC → tank) agreed and slotted into Next. Session closed with clean tree; nothing yet on device.
 - **2026-10-30 (night)** — Terrain v2 built and verified in editor: heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Shakedown fixed: clockwise winding, sRGB vertex colours, hip-height walker origin, blast query excluding the heightfield (the real cause of "buildings don't collapse"). Sun made static; fire tuned down at chunk level.
 - **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.

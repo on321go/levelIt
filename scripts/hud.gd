@@ -11,6 +11,7 @@ var _score: Label
 var _mult: Label
 var _chain_bar: ProgressBar
 var _wreck: Label
+var _hvts: Label
 var _seed: Label
 var _meter: ProgressBar
 var _tokens: Label
@@ -61,10 +62,12 @@ func _ready() -> void:
 	tr.offset_left = -360
 	tr.offset_right = -margin
 	tr.offset_top = top
-	tr.offset_bottom = top + 120
+	tr.offset_bottom = top + 170
 	root.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hvts = _label(tr, "", 26, Color("E8473A"))
+	_hvts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_seed = _label(tr, "", 20, Color(1, 1, 1, 0.7))
 	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
@@ -203,6 +206,10 @@ func set_cooldown(frac: float) -> void:
 
 func set_wreckage(frac: float) -> void:
 	_wreck.text = "WRECKED %d%%" % int(round(frac * 100.0))
+
+
+func set_hvts(killed: int, escaped: int, total: int) -> void:
+	_hvts.text = "HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")
 
 
 func set_seed(s: int) -> void:
@@ -444,10 +451,17 @@ func _build_result(root: Control) -> void:
 	row.add_child(keep)
 
 
-func show_result(success: bool, score: int, wreck: float) -> void:
-	_result_title.text = "TARGET ELIMINATED" if success else "HVT ESCAPED"
-	_result_title.add_theme_color_override("font_color", Color("2FAF8E") if success else Color("E8473A"))
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1) -> void:
+	if success:
+		_result_title.text = "TARGET ELIMINATED" if total == 1 else "ALL TARGETS ELIMINATED"
+	elif killed == 0:
+		_result_title.text = "HVT ESCAPED" if total == 1 else "ALL TARGETS ESCAPED"
+	else:
+		_result_title.text = "TARGETS %d/%d" % [killed, total]
+	_result_title.add_theme_color_override("font_color", Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A")))
 	_result_body.text = "SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
+	if total > 1:
+		_result_body.text += "\nTARGETS  %d / %d" % [killed, total]
 	_result.visible = true
 
 

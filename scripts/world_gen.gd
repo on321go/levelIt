@@ -12,8 +12,12 @@ const PILLAR := 0.45
 const WALL_T := 0.3
 
 
-static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float) -> Dictionary:
+static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float, hvt_count := 1) -> Dictionary:
 	var stats := {"buildings": 0, "soldiers": 0, "barrels": 0}
+	var hvts: Array[Hvt] = []
+	var compounds: Array[Vector3] = []
+	stats["hvts"] = hvts
+	stats["compounds"] = compounds
 	var half := world_size * 0.5
 	var cover := CoverRegistry.new()
 	cover.name = "Cover"
@@ -60,8 +64,6 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			if station_done:
 				house_lots.append(lot)
 			station_done = true
-			if station_done and not stats.has("compound") and stats["buildings"] >= 2:
-				stats["compound"] = lot
 		elif r < 0.72:
 			_grove(world, rng, fg, lot, rng.randi_range(5, 9))
 		elif r < 0.84 and depots < 3:
@@ -70,26 +72,49 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			squad_lots.append(lot)
 		else:
 			open_lots.append(lot)
-	# Landing zone: the open lot nearest the compound (but not adjacent), kept clear.
-	var lz := Vector3.INF
-	if stats.has("compound") and not open_lots.is_empty():
-		var cpos: Vector3 = stats["compound"]
+	# Compounds: hvt_count houses at least two cells apart, each with its own
+	# landing zone (nearest unused open lot, not adjacent), kept clear.
+	var lzs: Array[Vector3] = []
+	for lot in house_lots:
+		if compounds.size() >= hvt_count or open_lots.size() <= lzs.size():
+			break
+		var ok := true
+		for c2 in compounds:
+			if lot.distance_to(c2) < CELL * 2.0:
+				ok = false
+		if not ok:
+			continue
+		var lz := Vector3.INF
 		var best := INF
-		for lot in open_lots:
-			var d := lot.distance_to(cpos)
+		for ol in open_lots:
+			if ol in lzs:
+				continue
+			var d := lot.distance_to(ol)
 			if d >= CELL * 1.2 and d < best:
 				best = d
-				lz = lot
+				lz = ol
 		if lz == Vector3.INF:
-			lz = open_lots[0]
+			for ol in open_lots:
+				if not ol in lzs:
+					lz = ol
+					break
+		if lz == Vector3.INF:
+			break
+		compounds.append(lot)
+		lzs.append(lz)
 	for lot in open_lots:
-		if lot != lz:
+		if not lot in lzs:
 			_grove(world, rng, fg, lot, rng.randi_range(1, 3))
-	_place_hvt(world, rng, fg, stats, lz)
-	# Squads: one per depot, tethered to the sandbags; one escort at the compound.
-	var cpos: Vector3 = stats.get("compound", Vector3.ZERO)
+	for i in compounds.size():
+		_place_hvt(world, rng, fg, stats, compounds[i], lzs[i])
+	if not compounds.is_empty():
+		# One patrol gunship per map, over a random compound.
+		var gun := Gunship.create_patrol(compounds[rng.randi() % compounds.size()])
+		world.add_child(gun)
+		stats["gunship"] = gun
+	# Squads: one per depot, tethered to the sandbags; one escort per compound.
 	for lot in squad_lots:
-		var sq := Squad.create(world, cover, lot, rng.randi_range(4, 6), cpos)
+		var sq := Squad.create(world, cover, lot, rng.randi_range(4, 6), _nearest(lot, compounds))
 		stats["soldiers"] = int(stats["soldiers"]) + sq.members.size()
 	# Bases: up to three houses (not the compound) each garrisoned by 10–15 men
 	# who patrol around it. A flag marks the base.
@@ -98,9 +123,10 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	for lot in house_lots:
 		if bases >= 3:
 			break
-		if lot == cpos or lot.distance_to(cpos) < CELL * 1.5:
+		if lot in compounds or _nearest(lot, compounds).distance_to(lot) < CELL * 1.5:
 			continue
 		_flag(world, lot + Vector3(CELL * 0.42, 0, CELL * 0.42))
+		var cpos := _nearest(lot, compounds)
 		var bsq := Squad.create(world, cover, lot + Vector3(0, 0, CELL * 0.4), rng.randi_range(10, 15), cpos)
 		bsq.base = lot
 		stats["soldiers"] = int(stats["soldiers"]) + bsq.members.size()
@@ -114,11 +140,23 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		trucks.append(Vehicle.create(world, cover, ppos, roads, det))
 		bases += 1
 	_assign_patrol_dirs(trucks, roads)
-	if stats.has("hvt"):
-		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
-		esc.escort_target = stats["hvt"] as Hvt
+	for h in hvts:
+		var hp := h.compound.global_position
+		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
+		esc.escort_target = h
 		stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
 	return stats
+
+
+static func _nearest(p: Vector3, pts: Array[Vector3]) -> Vector3:
+	var best := Vector3.ZERO
+	var bd := INF
+	for q in pts:
+		var d := p.distance_to(q)
+		if d < bd:
+			bd = d
+			best = q
+	return best
 
 
 ## Trucks sharing a road patrol away from each other: the one with the lowest
@@ -476,11 +514,8 @@ static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cove
 		world.add_child(AaTurret.create(lot + Vector3(cos(ang), 0, sin(ang)) * 4.6))
 
 
-static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, lz: Vector3) -> void:
-	if not stats.has("compound") or lz == Vector3.INF:
-		return
+static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, lot: Vector3, lz: Vector3) -> void:
 	fg.terrain.flatten_rect(lz, Vector2(CELL, CELL) * 0.49)
-	var lot: Vector3 = stats["compound"]
 	var compound: Building = null
 	for n in world.get_tree().get_nodes_in_group("buildings"):
 		var b := n as Building
@@ -500,12 +535,8 @@ static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid,
 	var cx := -1.0 if lot.x > 0.0 else 1.0
 	var cz := -1.0 if lot.z > 0.0 else 1.0
 	world.add_child(AaTurret.create(lot + Vector3(cx * 3.6, 0, cz * 3.6)))
-	# Patrol gunship: AA in the sky, circling the compound. Hellfire or sniper kill.
-	var gun := Gunship.create_patrol(lot)
-	world.add_child(gun)
-	stats["gunship"] = gun
 	var pad := Helipad.create(lz)
 	world.add_child(pad)
 	var hvt := Hvt.create(lot, compound, pad)
 	world.add_child(hvt)
-	stats["hvt"] = hvt
+	(stats["hvts"] as Array[Hvt]).append(hvt)

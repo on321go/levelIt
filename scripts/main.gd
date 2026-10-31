@@ -50,7 +50,11 @@ const SNIPER_TIME_SCALE := 0.25
 var scope_cam: Camera3D
 var sniper_active := false
 var sniper_rounds := SNIPER_ROUNDS
-var hvt: Hvt = null
+var hvt: Hvt = null              # the HVT the scope is on (or the last one)
+var hvts: Array[Hvt] = []
+var hvt_killed := 0
+var hvt_escaped := 0
+var _sniper_queue: Array[Hvt] = []
 var _scope_look := Vector3.ZERO
 var _scope_offset := Vector3.ZERO
 var _sniper_closing := false
@@ -162,7 +166,10 @@ func _regenerate(new_seed: int) -> void:
 	fire_grid.setup(64, 1.5, rng)  # 96 m: 80 m play area + ramp to the outer plane
 	fire_grid.ignited.connect(_on_tile_ignited)
 
-	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD)
+	# 1–3 targets per map until the mission ladder owns the count.
+	var roll := rng.randf()
+	var hvt_count := 1 if roll < 0.4 else (2 if roll < 0.8 else 3)
+	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, hvt_count)
 	buildings_total = int(stats["buildings"])
 	buildings_down = 0
 	for b in get_tree().get_nodes_in_group("buildings"):
@@ -171,11 +178,16 @@ func _regenerate(new_seed: int) -> void:
 	for bar in get_tree().get_nodes_in_group("barrels"):
 		if bar is Barrel or bar is Vehicle:
 			bar.detonated.connect(_on_barrel)
-	hvt = stats.get("hvt") as Hvt
-	if hvt:
-		hvt.exposed.connect(_on_hvt_exposed)
-		hvt.escaped.connect(_on_hvt_escaped)
-		hvt.killed.connect(_on_hvt_killed)
+	hvts = stats["hvts"]
+	hvt = hvts[0] if not hvts.is_empty() else null
+	hvt_killed = 0
+	hvt_escaped = 0
+	_sniper_queue.clear()
+	for h in hvts:
+		h.exposed.connect(_on_hvt_exposed)
+		h.escaped.connect(_on_hvt_escaped)
+		h.killed.connect(_on_hvt_killed)
+	hud.set_hvts(0, 0, hvts.size())
 	_mission_over = false
 	hud.hide_result()
 	if sniper_active:
@@ -532,28 +544,39 @@ func _on_tile_ignited(pos: Vector3) -> void:
 # ---------------------------------------------------------------- sniper
 
 func _on_hvt_exposed(h: Hvt) -> void:
-	if sniper_active or h.down:
+	if h.down:
+		return
+	if sniper_active:
+		# Another window is open; this one gets its turn when that closes.
+		if h != hvt and not h in _sniper_queue:
+			_sniper_queue.append(h)
 		return
 	_enter_sniper(h)
 
 
-func _on_hvt_escaped(_h: Hvt) -> void:
+func _on_hvt_escaped(h: Hvt) -> void:
+	hvt_escaped += 1
 	hud.toast("HVT ESCAPED", Color("E8473A"))
-	if sniper_active:
+	hud.set_hvts(hvt_killed, hvt_escaped, hvts.size())
+	if sniper_active and h == hvt:
 		_exit_sniper()
-	_mission_end(false)
+	_check_mission_end()
 
 
 func _on_hvt_killed(_h: Hvt) -> void:
-	_mission_end(true)
+	hvt_killed += 1
+	hud.set_hvts(hvt_killed, hvt_escaped, hvts.size())
+	_check_mission_end()
 
 
-func _mission_end(success: bool) -> void:
-	if _mission_over:
+## The mission ends once every HVT is resolved; success = none got away.
+func _check_mission_end() -> void:
+	if _mission_over or hvt_killed + hvt_escaped < hvts.size():
 		return
 	_mission_over = true
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
-	get_tree().create_timer(2.2, true, false, true).timeout.connect(hud.show_result.bind(success, Game.score, wreck))
+	get_tree().create_timer(2.2, true, false, true).timeout.connect(
+		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size()))
 
 
 func _enter_sniper(h: Hvt) -> void:
@@ -579,6 +602,15 @@ func _enter_sniper(h: Hvt) -> void:
 
 func _exit_sniper() -> void:
 	sniper_active = false
+	# A second HVT exposed itself while the scope was busy: open on him next.
+	while not _sniper_queue.is_empty():
+		var nxt: Hvt = _sniper_queue.pop_front()
+		if is_instance_valid(nxt) and not nxt.down and nxt.is_exposed \
+				and nxt.state in [Hvt.State.EVACUATE, Hvt.State.WAITING, Hvt.State.STRANDED]:
+			get_tree().create_timer(0.6, true, false, true).timeout.connect(func() -> void:
+				if not sniper_active and is_instance_valid(nxt) and not nxt.down:
+					_enter_sniper(nxt))
+			break
 	Engine.time_scale = 1.0
 	cam.current = true
 	hud.show_scope(false)
