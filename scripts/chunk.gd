@@ -23,6 +23,7 @@ var _burn_t := 0.0
 var _spread_t := 0.0
 var _check_t := 0.0
 var _landed_fire := false
+var _fast := false          # thermite: short burn, eager spread
 var _flame: GPUParticles3D = null
 var _fire_grid: FireGrid = null
 
@@ -85,17 +86,19 @@ func shatter(from: Vector3, power: float) -> void:
 ## spreads at once) instead of smouldering for ten.
 func ignite(fast := false) -> void:
 	if burning:
-		if fast:
+		if fast and not _fast:
+			_fast = true
 			_burn_t = minf(_burn_t, FAST_BURN + randf() * 0.6)
-			_spread_t = minf(_spread_t, 0.5)
+			_spread_t = minf(_spread_t, 0.3)
 		return
 	if not flammable or _dead and released:
 		return
 	burning = true
+	_fast = fast
 	if building:
 		building.notify_damage()
 	_burn_t = (FAST_BURN + randf() * 0.6) if fast else (10.0 + randf() * 6.0)
-	_spread_t = 0.5 if fast else 2.0
+	_spread_t = 0.3 if fast else 2.0
 	var mi := get_node_or_null("Mesh") as MeshInstance3D
 	if mi:
 		mi.material_override = Palette.mat(Palette.CHAR)
@@ -111,7 +114,7 @@ func _physics_process(dt: float) -> void:
 		_burn_t -= dt
 		_spread_t -= dt
 		if _spread_t <= 0.0:
-			_spread_t = 3.2
+			_spread_t = 0.4 if _fast else 3.2
 			_spread_fire()
 		if _burn_t <= 0.0:
 			_burn_through()
@@ -131,15 +134,18 @@ func _physics_process(dt: float) -> void:
 
 
 func _spread_fire() -> void:
+	# A thermite piece is a blowtorch for its short life: it lights neighbours
+	# (which then burn at the normal slow rate) far more readily.
+	var chance := 0.55 if _fast else 0.18
 	if building:
 		for c in building.chunks:
 			if c != self and is_instance_valid(c) and not c.burning \
 					and c.global_position.distance_to(global_position) < 2.6:
-				if randf() < 0.18:
+				if randf() < chance:
 					c.ignite()
 					break
 	var g := _grid()
-	if g and randf() < 0.1:
+	if g and randf() < (0.5 if _fast else 0.1):
 		g.ignite(global_position, 0.7)
 
 

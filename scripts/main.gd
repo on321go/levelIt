@@ -11,6 +11,10 @@ const DRONE_RECHARGE := 4.0
 const THERMITE_R := 1.2          # contact radius: the roof it hits and whatever is just under
 const HOWITZER_SHELLS := 3
 const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m)
+const GUNRUN_MIN := 6.0          # shortest strip that fires (m)
+const GUNRUN_MAX := 30.0         # longer drags are cut here
+const GUNRUN_R := 1.5            # cannon hit radius (strip ≈ 3 m wide)
+var _gunrun_hits := 0
 
 const WORLD := 80.0
 const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
@@ -80,6 +84,7 @@ var _touches: Dictionary = {}
 const AIM_LIFT := 150.0          # reticle sits this far above the finger so the thumb doesn't hide it
 var _aiming := false
 var _press_pos := Vector2.ZERO
+var _lining := false            # gun run: a strafe line is being dragged
 var _moved := false
 var _pinch_d := 0.0
 
@@ -105,6 +110,45 @@ func _ready() -> void:
 		_regenerate(randi()))
 	hud.set_weapon(weapon)
 	_regenerate(randi())
+	if OS.has_environment("BIU_SMOKE"):
+		_smoke_test()
+
+
+## Headless smoke test (BIU_SMOKE=1 ./tools/godot --headless --path .): fires
+## each scripted weapon at a real building and prints the fallout, then quits.
+func _smoke_test() -> void:
+	var tgt := Vector3.ZERO
+	for n in get_tree().get_nodes_in_group("buildings"):
+		if n is Building and (n as Building).chunks.size() > 10:
+			tgt = (n as Node3D).global_position
+			break
+	print("[smoke] target ", tgt, " buildings ", buildings_total)
+	var t0 := Game.score
+	await get_tree().create_timer(0.5).timeout
+	for n in get_tree().get_nodes_in_group("aa"):   # measure the payloads, not the map's AA
+		if n is AaTurret:
+			(n as AaTurret).destroy(tgt, 0.1)
+		elif n is Gunship:
+			(n as Gunship).destroy(tgt, 0.1)
+	var th := ThermiteDrone.launch_thermite(self, _edge_point_toward(tgt), tgt)
+	th.impact.connect(_on_thermite_impact)
+	th.impact.connect(func(p: Vector3) -> void: print("[smoke] thermite impact ", p))
+	await get_tree().create_timer(4.0).timeout
+	var burning := 0
+	for c in get_tree().get_nodes_in_group("chunks"):
+		if (c as Chunk).burning:
+			burning += 1
+	print("[smoke] burning chunks after thermite: ", burning)
+	Game.add_tokens(6)
+	_howitzer(tgt + Vector3(12, 0, 0), null)
+	await get_tree().create_timer(3.0).timeout
+	print("[smoke] after howitzer: score ", Game.score - t0, " down ", buildings_down)
+	var g := GunRun.launch(self, tgt + Vector3(-14, 0, 10), tgt + Vector3(14, 0, 10))
+	g.strafe.connect(_strafe_hit)
+	g.downed.connect(_on_gunrun_downed)
+	await get_tree().create_timer(6.0).timeout
+	print("[smoke] after gun run: hits ", _gunrun_hits, " score ", Game.score - t0, " down ", buildings_down, " jet alive ", is_instance_valid(g))
+	get_tree().quit()
 
 
 # ---------------------------------------------------------------- setup
@@ -297,6 +341,8 @@ func _unhandled_input(e: InputEvent) -> void:
 					hud.set_crosshair(e.position + Vector2(0, -AIM_LIFT))
 			else:
 				_moved = true
+				_lining = false
+				hud.clear_strike_line()
 				_pinch_d = _pinch_distance()
 		else:
 			_touches.erase(e.index)
@@ -304,9 +350,13 @@ func _unhandled_input(e: InputEvent) -> void:
 				if sniper_active:
 					if _aiming:
 						_sniper_shot(hud.crosshair_pos())
+				elif _lining:
+					_fire_gun_run(_press_pos, e.position)
 				elif not _moved:
 					_fire_at(e.position)
 			_aiming = false
+			_lining = false
+			hud.clear_strike_line()
 			if _touches.size() < 2:
 				_pinch_d = 0.0
 	elif e is InputEventScreenDrag:
@@ -317,6 +367,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			if sniper_active:
 				if _aiming:
 					hud.set_crosshair(e.position + Vector2(0, -AIM_LIFT))
+			elif weapon == Weapon.GUN_RUN and not _mission_over:
+				# One finger draws the strafe line instead of panning.
+				if _moved:
+					_lining = true
+					hud.set_strike_line(_press_pos, e.position, _line_ok(_press_pos, e.position))
 			elif _moved:
 				_pan(e.relative)
 		else:
@@ -414,6 +469,9 @@ func _fire_at(screen: Vector2) -> void:
 		var d := Drone.launch(self, _edge_point_toward(p), p)
 		d.impact.connect(_on_drone_impact)
 		return
+	if weapon == Weapon.GUN_RUN:
+		hud.toast("DRAG A LINE", Color("E8A33A"))
+		return
 	if cooldown > 0.0:
 		return
 	# Tapping the patrol gunship itself aims the strike at where it will be
@@ -464,6 +522,117 @@ func _edge_point_toward(p: Vector3) -> Vector3:
 	fwd = fwd.normalized()
 	var edge := WORLD * 0.5 + 12.0
 	return Vector3(p.x, 0.0, p.z) - fwd * edge + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
+
+
+func _line_ok(sa: Vector2, sb: Vector2) -> bool:
+	var pa := _ground_point(sa)
+	var pb := _ground_point(sb)
+	return pa != Vector3.INF and pb != Vector3.INF and pa.distance_to(pb) >= GUNRUN_MIN
+
+
+## Line weapon: the jet strafes from the press point toward the release point.
+func _fire_gun_run(sa: Vector2, sb: Vector2) -> void:
+	var pa := _ground_point(sa)
+	var pb := _ground_point(sb)
+	if pa == Vector3.INF or pb == Vector3.INF:
+		return
+	if pa.distance_to(pb) < GUNRUN_MIN:
+		hud.toast("DRAG A LONGER LINE", Color("E8A33A"))
+		return
+	if cooldown > 0.0:
+		return
+	if not Game.spend_tokens(Game.GUNRUN_COST):
+		hud.toast("NEED %d TOKENS" % Game.GUNRUN_COST, Color("E8473A"))
+		return
+	if pa.distance_to(pb) > GUNRUN_MAX:
+		pb = pa + (pb - pa).normalized() * GUNRUN_MAX
+	cooldown_total = 3.0
+	cooldown = cooldown_total
+	_gunrun_hits = 0
+	var g := GunRun.launch(self, pa, pb)
+	g.strafe.connect(_strafe_hit)
+	g.downed.connect(_on_gunrun_downed)
+	hud.toast("GUN RUN INBOUND", Color("E8A33A"))
+
+
+## One cannon hit. Finds the first thing under the aim point (a roof or the
+## ground), then chips what's within GUNRUN_R: shreds vehicles, AA and
+## soldiers, scars the ground, nicks buildings — a line, not a crater.
+func _strafe_hit(aim: Vector3, dir: Vector3) -> void:
+	if world == null:
+		return
+	_gunrun_hits += 1
+	var space := get_world_3d().direct_space_state
+	var rq := PhysicsRayQueryParameters3D.create(aim + Vector3(0, 30.0, 0), aim + Vector3(0, -3.0, 0))
+	var rr := space.intersect_ray(rq)
+	var pos := aim
+	if rr.has("position"):
+		pos = rr["position"]
+	Sfx.play("crack", -11.0, 0.2)
+	if _gunrun_hits % 3 == 1:
+		ExplosionFX.spawn(self, pos, 0.8)
+	if pos.y <= 2.5:
+		fire_grid.crater(pos, 1.0)
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sh := SphereShape3D.new()
+	sh.radius = GUNRUN_R
+	q.shape = sh
+	q.transform = Transform3D(Basis(), pos)
+	q.collide_with_areas = false
+	q.exclude = [fire_grid.terrain.body.get_rid(), _outer_ground.get_rid()]
+	var flat := dir
+	flat.y = 0.0
+	flat = flat.normalized()
+	for h in space.intersect_shape(q, 256):
+		var b: Object = h["collider"]
+		if not (b is Node3D):
+			continue
+		var bp: Vector3 = (b as Node3D).global_position
+		var fall := clampf(1.0 - bp.distance_to(pos) / (GUNRUN_R * 1.6), 0.25, 1.0)
+		if b is Chunk:
+			var c := b as Chunk
+			if c.released:
+				c.apply_central_impulse((flat + Vector3.UP * 0.6).normalized() * c.mass * 4.0)
+			elif c.get_parent() is Vehicle:
+				c.damage(1.5 * fall, pos - flat, 0.6)   # 30 mm vs. thin skin
+			else:
+				c.damage(0.9 * fall, pos - flat, 0.5)
+		elif b is Soldier:
+			if not (b as Soldier).down:
+				(b as Soldier).knock(flat * 8.0 + Vector3.UP * 7.0 + Vector3(randf_range(-2, 2), 0, randf_range(-2, 2)))
+		elif b is Heli:
+			(b as Heli).damage(1.0, pos, 0.6)
+		elif b is AaTurret:
+			(b as AaTurret).damage(0.5, pos, 0.5)
+		elif b is Hvt:
+			var hv := b as Hvt
+			if hv.is_sheltered():
+				hv.evacuate()
+			elif not hv.down and hv.riding == null:
+				hv.kill(flat * 12.0 + Vector3.UP * 8.0)
+				Game.add(1000, true, bp + Vector3(0, 1, 0))
+				Sfx.play("sting")
+				hud.toast("HVT DOWN", Color("E8473A"))
+		elif b is Barrel:
+			(b as Barrel).hit()
+		elif b is RigidBody3D and not (b as RigidBody3D).freeze:
+			(b as RigidBody3D).apply_central_impulse(flat * 3.0)
+	# The gunship orbits at 9 m, above the ground query: a strip under it still hits.
+	for n in get_tree().get_nodes_in_group("gunships"):
+		var gs := n as Gunship
+		if gs and not gs.is_destroyed:
+			var gp := gs.global_position
+			if Vector2(gp.x - pos.x, gp.z - pos.z).length() < 2.5:
+				gs.damage(1.0, pos, 0.6)
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var sol := n as Soldier
+		if sol and not sol.down and sol.global_position.distance_to(pos) < 4.5:
+			sol.panic(pos)
+
+
+func _on_gunrun_downed(pos: Vector3) -> void:
+	hud.toast("GUN RUN DOWN", Color("E8473A"))
+	explode(pos, 3.0, 1.0)
 
 
 func _on_drone_impact(pos: Vector3) -> void:

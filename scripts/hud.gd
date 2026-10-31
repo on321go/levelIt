@@ -36,6 +36,8 @@ var _result: PanelContainer
 var _result_title: Label
 var _result_body: Label
 var _cross: Control
+var _line: Line2D
+var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
 
 const BTN_H := 104.0
@@ -195,6 +197,19 @@ func _ready() -> void:
 	_btn_scope = _button("SCOPE  ◆1", Color("7A5FB8"), BTN_W_SMALL)
 	_btn_scope.pressed.connect(func() -> void: scope_requested.emit())
 	nm.add_child(_btn_scope)
+
+	_line = Line2D.new()
+	_line.width = 7.0
+	_line.default_color = Color("E8A33A")
+	_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	_line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	_line.visible = false
+	root.add_child(_line)
+	_line_cap = Line2D.new()   # arrow head at the strafe end
+	_line_cap.width = 7.0
+	_line_cap.default_color = Color("E8A33A")
+	_line_cap.visible = false
+	root.add_child(_line_cap)
 
 	_build_scope(root)
 	_build_result(root)
@@ -489,6 +504,24 @@ func show_scope(on: bool) -> void:
 
 
 ## Move the reticle (canvas coordinates). Main drives this from the finger.
+## Gun run drag: press → current finger, amber when long enough, grey when not.
+func set_strike_line(a: Vector2, b: Vector2, ok: bool) -> void:
+	var c := Color("E8A33A") if ok else Color(0.7, 0.7, 0.7, 0.7)
+	_line.default_color = c
+	_line_cap.default_color = c
+	_line.points = PackedVector2Array([a, b])
+	var d := (b - a).normalized() if a.distance_to(b) > 1.0 else Vector2.RIGHT
+	var n := Vector2(-d.y, d.x)
+	_line_cap.points = PackedVector2Array([b - d * 26.0 + n * 18.0, b, b - d * 26.0 - n * 18.0])
+	_line.visible = true
+	_line_cap.visible = true
+
+
+func clear_strike_line() -> void:
+	_line.visible = false
+	_line_cap.visible = false
+
+
 func set_crosshair(pos: Vector2) -> void:
 	_cross.position = pos
 
