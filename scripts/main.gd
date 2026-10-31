@@ -67,6 +67,8 @@ const SNIPER_WINDOW := 12.0
 var time_of_day := 0.32
 
 var _touches: Dictionary = {}
+const AIM_LIFT := 150.0          # reticle sits this far above the finger so the thumb doesn't hide it
+var _aiming := false
 var _press_pos := Vector2.ZERO
 var _moved := false
 var _pinch_d := 0.0
@@ -263,16 +265,22 @@ func _unhandled_input(e: InputEvent) -> void:
 			if _touches.size() == 1:
 				_press_pos = e.position
 				_moved = false
+				if sniper_active and not _sniper_closing:
+					# Scope: the reticle jumps to the finger and rides it until release.
+					_aiming = true
+					hud.set_crosshair(e.position + Vector2(0, -AIM_LIFT))
 			else:
 				_moved = true
 				_pinch_d = _pinch_distance()
 		else:
 			_touches.erase(e.index)
-			if e.index == 0 and not _moved and _touches.is_empty():
+			if e.index == 0 and _touches.is_empty():
 				if sniper_active:
-					_sniper_shot(e.position)
-				else:
+					if _aiming:
+						_sniper_shot(hud.crosshair_pos())
+				elif not _moved:
 					_fire_at(e.position)
+			_aiming = false
 			if _touches.size() < 2:
 				_pinch_d = 0.0
 	elif e is InputEventScreenDrag:
@@ -280,7 +288,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		if _touches.size() == 1:
 			if (e.position - _press_pos).length() > 14.0:
 				_moved = true
-			if _moved and not sniper_active:
+			if sniper_active:
+				if _aiming:
+					hud.set_crosshair(e.position + Vector2(0, -AIM_LIFT))
+			elif _moved:
 				_pan(e.relative)
 		else:
 			var d := _pinch_distance()
@@ -606,6 +617,7 @@ func _check_mission_end() -> void:
 func _enter_sniper(h: Hvt) -> void:
 	hvt = h
 	sniper_active = true
+	_aiming = false
 	_bullet_time = false
 	_sniper_closing = false
 	_sniper_t = 0.0

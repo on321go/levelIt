@@ -31,6 +31,12 @@ var _rounds: Label
 var _result: PanelContainer
 var _result_title: Label
 var _result_body: Label
+var _cross: Control
+var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
+
+const BTN_H := 104.0
+const BTN_W := 270.0
+const BTN_W_SMALL := 200.0
 
 
 func _ready() -> void:
@@ -41,7 +47,16 @@ func _ready() -> void:
 	add_child(root)
 
 	var margin := 28.0
-	var top := 70.0
+	# Device safe area (notch / home indicator) in canvas units.
+	var win := Vector2(DisplayServer.window_get_size())
+	var safe := DisplayServer.get_display_safe_area()
+	var canvas := get_viewport().get_visible_rect().size
+	var k := canvas.y / maxf(win.y, 1.0)
+	var safe_top := float(safe.position.y) * k
+	var safe_bottom := (win.y - float(safe.position.y + safe.size.y)) * k
+	var top := maxf(70.0, safe_top + 12.0)
+	_mb = margin + safe_bottom
+	var mb := _mb
 
 	var tl := VBoxContainer.new()
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -61,10 +76,11 @@ func _ready() -> void:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -360
+	tr.offset_left = -640
 	tr.offset_right = -margin
 	tr.offset_top = top
 	tr.offset_bottom = top + 170
+	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # never spill past the right edge
 	root.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -102,8 +118,8 @@ func _ready() -> void:
 	bottom.anchor_right = 1.0
 	bottom.offset_left = margin
 	bottom.offset_right = -margin
-	bottom.offset_top = -(margin + 150)
-	bottom.offset_bottom = -margin
+	bottom.offset_top = -(mb + BTN_H * 2.0 + 12.0)
+	bottom.offset_bottom = -mb
 	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
 	bottom.add_theme_constant_override("separation", 12)
 	root.add_child(bottom)
@@ -114,10 +130,9 @@ func _ready() -> void:
 	bottom.add_child(dr)
 	_pips = _label(dr, "● ● ●", 22, Color("7EC3D6"))
 	_pips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pip_bar = _bar(Vector2(200, 8), Color("7EC3D6"))
+	_pip_bar = _bar(Vector2(BTN_W, 10), Color("7EC3D6"))
 	dr.add_child(_pip_bar)
 	_btn_drone = _button("DRONE", Color("3F6E91"))
-	_btn_drone.custom_minimum_size = Vector2(200, 76)
 	_btn_drone.pressed.connect(_on_drone)
 	dr.add_child(_btn_drone)
 
@@ -125,7 +140,7 @@ func _ready() -> void:
 	hf.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hf.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_child(hf)
-	_cool = _bar(Vector2(200, 10), Color("7EC3D6"))
+	_cool = _bar(Vector2(BTN_W, 12), Color("7EC3D6"))
 	hf.add_child(_cool)
 	_btn_hellfire = _button("HELLFIRE  ◆1", Color("3F72E0"))
 	_btn_hellfire.pressed.connect(_on_hellfire)
@@ -143,12 +158,10 @@ func _ready() -> void:
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nm.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_child(nm)
-	_btn_recon = _button("RECON", Color("5FA8B8"))
-	_btn_recon.custom_minimum_size = Vector2(150, 76)
+	_btn_recon = _button("RECON", Color("5FA8B8"), BTN_W_SMALL)
 	_btn_recon.pressed.connect(func() -> void: weapon_selected.emit(3))
 	nm.add_child(_btn_recon)
-	var btn_new := _button("NEW MAP", Color("6E7462"))
-	btn_new.custom_minimum_size = Vector2(150, 76)
+	var btn_new := _button("NEW MAP", Color("6E7462"), BTN_W_SMALL)
 	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
 	nm.add_child(btn_new)
 
@@ -163,8 +176,8 @@ func _ready() -> void:
 	tokrow.anchor_bottom = 1.0
 	tokrow.offset_left = margin
 	tokrow.offset_right = -margin
-	tokrow.offset_top = -(margin + 150 + 86)
-	tokrow.offset_bottom = -(margin + 150 + 8)
+	tokrow.offset_top = -(mb + BTN_H * 2.0 + 12.0 + 96.0)
+	tokrow.offset_bottom = -(mb + BTN_H * 2.0 + 12.0 + 8.0)
 	tokrow.alignment = BoxContainer.ALIGNMENT_END
 	root.add_child(tokrow)
 	_tokens = _label(tokrow, "", 30, Color("E8A33A"))
@@ -310,11 +323,11 @@ func _bar(size: Vector2, color: Color) -> ProgressBar:
 	return p
 
 
-func _button(text: String, color: Color) -> Button:
+func _button(text: String, color: Color, w := BTN_W, h := BTN_H) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(200, 76)
-	b.add_theme_font_size_override("font_size", 22)
+	b.custom_minimum_size = Vector2(w, h)
+	b.add_theme_font_size_override("font_size", 30)
 	b.add_theme_color_override("font_color", Color.WHITE)
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
@@ -360,6 +373,11 @@ func _build_scope(root: Control) -> void:
 	vignette.texture = gt
 	_scope.add_child(vignette)
 
+	# Crosshair lives in a movable Control: Main drags it with the finger.
+	_cross = Control.new()
+	_cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cross.position = get_viewport().get_visible_rect().size * 0.5
+	_scope.add_child(_cross)
 	var cross_h := ColorRect.new()
 	cross_h.color = Color(1, 1, 1, 0.8)
 	cross_h.set_anchors_preset(Control.PRESET_CENTER)
@@ -368,7 +386,7 @@ func _build_scope(root: Control) -> void:
 	cross_h.offset_top = -1
 	cross_h.offset_bottom = 1
 	cross_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_scope.add_child(cross_h)
+	_cross.add_child(cross_h)
 	var cross_v := ColorRect.new()
 	cross_v.color = Color(1, 1, 1, 0.8)
 	cross_v.set_anchors_preset(Control.PRESET_CENTER)
@@ -377,32 +395,39 @@ func _build_scope(root: Control) -> void:
 	cross_v.offset_top = -70
 	cross_v.offset_bottom = 70
 	cross_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_scope.add_child(cross_v)
+	_cross.add_child(cross_v)
+	for sx: float in [-1.0, 1.0]:   # corner ticks, so the crosshair reads as a reticle
+		for sy: float in [-1.0, 1.0]:
+			var tick := ColorRect.new()
+			tick.color = Color(1, 1, 1, 0.5)
+			tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tick.position = Vector2(sx * 110 - 2, sy * 110 - 2)
+			tick.size = Vector2(4, 4) * 5.0
+			_cross.add_child(tick)
 
 	_rounds = _label(_scope, "", 34, Color.WHITE)
 	_rounds.anchor_left = 0.0
 	_rounds.anchor_right = 1.0
 	_rounds.anchor_top = 1.0
 	_rounds.anchor_bottom = 1.0
-	_rounds.offset_top = -300
-	_rounds.offset_bottom = -240
+	_rounds.offset_top = -(_mb + 290)
+	_rounds.offset_bottom = -(_mb + 230)
 	_rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# Leaves the scope but keeps bullet-time: for when a roof is in the way.
-	var skip := _button("BOMBS", Color("E8742F"))
-	skip.custom_minimum_size = Vector2(190, 64)
+	var skip := _button("BOMBS", Color("E8742F"), 260, 100)
 	skip.anchor_left = 0.5
 	skip.anchor_right = 0.5
 	skip.anchor_top = 1.0
 	skip.anchor_bottom = 1.0
-	skip.offset_left = -95
-	skip.offset_right = 95
-	skip.offset_top = -230
-	skip.offset_bottom = -166
+	skip.offset_left = -130
+	skip.offset_right = 130
+	skip.offset_top = -(_mb + 220)
+	skip.offset_bottom = -(_mb + 120)
 	skip.pressed.connect(func() -> void: skip_requested.emit())
 	_scope.add_child(skip)
 
-	var hint := _label(_scope, "TAP TO FIRE", 22, Color(1, 1, 1, 0.8))
+	var hint := _label(_scope, "DRAG TO AIM · RELEASE TO FIRE", 24, Color(1, 1, 1, 0.8))
 	hint.anchor_left = 0.0
 	hint.anchor_right = 1.0
 	hint.anchor_top = 0.0
@@ -414,6 +439,17 @@ func _build_scope(root: Control) -> void:
 
 func show_scope(on: bool) -> void:
 	_scope.visible = on
+	if on:
+		_cross.position = get_viewport().get_visible_rect().size * 0.5
+
+
+## Move the reticle (canvas coordinates). Main drives this from the finger.
+func set_crosshair(pos: Vector2) -> void:
+	_cross.position = pos
+
+
+func crosshair_pos() -> Vector2:
+	return _cross.position
 
 
 func set_rounds(n: int) -> void:
