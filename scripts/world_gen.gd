@@ -5,6 +5,7 @@ extends RefCounted
 ## meadow. One house becomes the fire station and spawns the engineers.
 
 const CELL := 10.0
+const MARK_COMPOUND := false   # debug: paint the compound roof white (recon is the real tell now)
 const ROAD_W := 4.0
 const FLOOR_H := 2.6
 const PILLAR := 0.45
@@ -488,12 +489,13 @@ static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid,
 			break
 	if compound == null:
 		return
-	# Mark the compound: white roof, so the player can find it.
-	for c in compound.chunks:
-		if c.kind == Chunk.Kind.ROOF:
-			var mi := c.get_node_or_null("Mesh") as MeshInstance3D
-			if mi:
-				mi.material_override = Palette.mat(Color("ECEBEE"))
+	# Debug tell only: the player is meant to find the compound with recon drones.
+	if MARK_COMPOUND:
+		for c in compound.chunks:
+			if c.kind == Chunk.Kind.ROOF:
+				var mi := c.get_node_or_null("Mesh") as MeshInstance3D
+				if mi:
+					mi.material_override = Palette.mat(Color("ECEBEE"))
 	# Compound AA: one turret in a yard corner so drones can't flush the HVT for free.
 	var cx := -1.0 if lot.x > 0.0 else 1.0
 	var cz := -1.0 if lot.z > 0.0 else 1.0
