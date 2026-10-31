@@ -98,8 +98,8 @@ func _setup_environment() -> void:
 	# Hard, solid shadows (Meadowvale look): no PCF softening, no blur, so the
 	# faceted terrain doesn't read as wavy while the sun moves.
 	sun.shadow_blur = 0.0
-	sun.shadow_bias = 0.06
-	sun.shadow_normal_bias = 1.5
+	sun.shadow_bias = 0.12
+	sun.shadow_normal_bias = 3.0  # hard shadows show acne on grazing roofs/walls without this
 	add_child(sun)
 
 
