@@ -1,33 +1,43 @@
 class_name Recon
 extends Node3D
-## Recon pulse: a sweep ring races across the ground from the view centre, then
-## for a few seconds every target of interest wears an unshaded marker drawn
-## with no depth test, so it reads through roofs and smoke. Free, on a cooldown.
-## Pure information: it tells you where the HVT, the AA, the fuel and the
-## squads are so you can plan the Heavy -> Drone -> Sniper order.
+## Recon marker layer: a sweep ring races across the ground from `centre` out to
+## `radius`, and every target of interest inside it wears an unshaded marker
+## drawn with no depth test, so it reads through roofs and smoke. Pure
+## information: where the HVT, the AA, the fuel and the squads are, so you can
+## plan the Heavy -> Drone -> Sniper order. Fired by ReconDrone pings.
 
-const SWEEP_TIME := 0.7
-const SWEEP_RADIUS := 60.0
-const SHOW_TIME := 3.0
-const FADE_TIME := 0.6
+const SWEEP_TIME := 0.5
+const FADE_TIME := 0.4
+const C_SWEEP := Color("5FA8B8")
 
 const C_HVT := Color("E8473A")
 const C_AA := Color("FF8A2A")
 const C_FUEL := Color("E8C246")
 const C_SQUAD := Color("7ED37E")
 
+var show_time := 1.2
+var centre := Vector3.ZERO
+var radius := 20.0
+
 var _marks: Array[Node3D] = []
 var _mats: Array[StandardMaterial3D] = []
 var _t := 0.0
 
 
-static func pulse(world: Node3D, focus: Vector3) -> Recon:
-	var r := Recon.new()
-	world.add_child(r)
-	r._sweep(focus)
-	r._mark_all()
-	Sfx.play("lock", -6.0, 0.0)
-	return r
+static func pulse_at(world: Node, at: Vector3, r: float, show: float) -> Recon:
+	var rc := Recon.new()
+	rc.centre = at
+	rc.radius = r
+	rc.show_time = show
+	world.add_child(rc)
+	rc._sweep(at)
+	rc._mark_all()
+	Sfx.play("lock", -10.0, 0.0)
+	return rc
+
+
+func _in_range(p: Vector3) -> bool:
+	return Vector2(p.x - centre.x, p.z - centre.z).length() <= radius
 
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -49,14 +59,14 @@ func _sweep(focus: Vector3) -> void:
 	tm.rings = 48
 	tm.ring_segments = 6
 	ring.mesh = tm
-	var m := _mat(Color(0.6, 0.9, 1.0, 0.8))
+	var m := _mat(Color(C_SWEEP, 0.8))
 	ring.material_override = m
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.position = Vector3(focus.x, 0.3, focus.z)
 	ring.scale = Vector3.ONE * 0.5
 	add_child(ring)
 	var tw := create_tween()
-	tw.tween_property(ring, "scale", Vector3.ONE * SWEEP_RADIUS, SWEEP_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(ring, "scale", Vector3.ONE * radius, SWEEP_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.parallel().tween_property(m, "albedo_color:a", 0.0, SWEEP_TIME).set_ease(Tween.EASE_IN)
 	tw.tween_callback(ring.queue_free)
 
@@ -113,7 +123,7 @@ func _mark_all() -> void:
 	var tree := get_tree()
 	for n in tree.get_nodes_in_group("hvt"):
 		var h := n as Hvt
-		if h and not h.down:
+		if h and not h.down and _in_range(h.global_position):
 			var d := MeshInstance3D.new()
 			var bm := BoxMesh.new()
 			bm.size = Vector3.ONE * 0.8
@@ -133,10 +143,12 @@ func _mark_all() -> void:
 			continue
 		if n3 is Heli and (n3 as Heli).is_destroyed:
 			continue
+		if not _in_range(n3.global_position):
+			continue
 		_ring(n3.global_position + Vector3(0, 2.2, 0), C_AA, 1.3)
 	for n in tree.get_nodes_in_group("barrels"):
 		var n3 := n as Node3D
-		if n3 == null:
+		if n3 == null or not _in_range(n3.global_position):
 			continue
 		if n3 is Vehicle:
 			_dot(n3.global_position + Vector3(0, 2.4, 0), C_FUEL, 0.45)
@@ -149,7 +161,7 @@ func _mark_all() -> void:
 		var c := Vector3.ZERO
 		var k := 0
 		for m in s.members:
-			if is_instance_valid(m) and not m.down and not m.mounted:
+			if is_instance_valid(m) and not m.down and not m.mounted and _in_range(m.global_position):
 				c += m.global_position
 				k += 1
 		if k == 0:
@@ -162,8 +174,8 @@ func _mark_all() -> void:
 func _process(dt: float) -> void:
 	_t += dt
 	var a := 1.0
-	if _t > SHOW_TIME:
-		a = clampf(1.0 - (_t - SHOW_TIME) / FADE_TIME, 0.0, 1.0)
+	if _t > show_time:
+		a = clampf(1.0 - (_t - show_time) / FADE_TIME, 0.0, 1.0)
 	var pulse := 1.0 + 0.12 * sin(_t * 9.0)
 	for m in _marks:
 		if m is MeshInstance3D:
@@ -171,7 +183,7 @@ func _process(dt: float) -> void:
 		elif m is Label3D:
 			(m as Label3D).modulate.a = a
 	for mat in _mats:
-		if mat.albedo_color.a > 0.0 and _t > SHOW_TIME:
+		if mat.albedo_color.a > 0.0 and _t > show_time:
 			mat.albedo_color.a = minf(mat.albedo_color.a, a)
-	if _t > SHOW_TIME + FADE_TIME:
+	if _t > show_time + FADE_TIME:
 		queue_free()
