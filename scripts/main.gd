@@ -9,6 +9,8 @@ enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON, HOWITZER, GUN_RUN, THERMITE }
 const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
 const THERMITE_R := 1.2          # contact radius: the roof it hits and whatever is just under
+const HOWITZER_SHELLS := 3
+const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m)
 
 const WORLD := 80.0
 const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
@@ -432,6 +434,13 @@ func _fire_at(screen: Vector2) -> void:
 			cooldown_total = 1.6
 			cooldown = cooldown_total
 			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0, 1.9, 0.5)
+		Weapon.HOWITZER:
+			if not Game.spend_tokens(Game.HOWITZER_COST):
+				hud.toast("NEED %d TOKENS" % Game.HOWITZER_COST, Color("E8473A"))
+				return
+			cooldown_total = 1.4
+			cooldown = cooldown_total
+			_howitzer(p, gun)
 
 
 func _pick_gunship(screen: Vector2) -> Gunship:
@@ -500,7 +509,50 @@ func _on_thermite_impact(pos: Vector3) -> void:
 		hud.toast("BURN THROUGH", Color("FF8A2A"))
 
 
-func _missile(target: Vector3, flight: float, radius: float, power: float, girth: float) -> void:
+## Area weapon: three Hellfire-class shells walk across a ~7 m patch, half a
+## second apart, under one shared ring. Weak against one hardened building,
+## strong against anything spread out (squads in cover, convoys, pipelines).
+func _howitzer(p: Vector3, gun: Gunship) -> void:
+	var ring := _ring_marker(p, HOWITZER_SPREAD + 1.0)
+	var base_ang := randf() * TAU
+	for i in HOWITZER_SHELLS:
+		var flight := 0.7 + 0.5 * i
+		var scatter := Vector3.ZERO
+		if i > 0:
+			var a := base_ang + TAU * i / HOWITZER_SHELLS + randf_range(-0.5, 0.5)
+			scatter = Vector3(cos(a), 0, sin(a)) * randf_range(HOWITZER_SPREAD * 0.5, HOWITZER_SPREAD)
+		else:
+			scatter = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+		var tgt := (gun.predict(flight) + scatter * 0.3) if gun else p + scatter
+		# Scaled timers: the salvo stretches with bullet-time like the tweens do.
+		get_tree().create_timer(0.5 * i + 0.01).timeout.connect(func() -> void:
+			if world == null:
+				return
+			Sfx.play("whoosh", -6.0, 0.2)
+			_missile(tgt, flight - 0.5 * i, 3.2, 0.9, 0.3, false))
+	get_tree().create_timer(0.7 + 0.5 * (HOWITZER_SHELLS - 1) + 0.2).timeout.connect(ring.queue_free)
+
+
+func _ring_marker(at: Vector3, radius: float) -> MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = radius - 0.25
+	tm.outer_radius = radius
+	tm.rings = 48
+	tm.ring_segments = 4
+	ring.mesh = tm
+	var mm := StandardMaterial3D.new()
+	mm.albedo_color = Color(0.9, 0.25, 0.2, 0.45)
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = mm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = at + Vector3(0, 0.08, 0)
+	add_child(ring)
+	return ring
+
+
+func _missile(target: Vector3, flight: float, radius: float, power: float, girth: float, show_marker := true) -> void:
 	var m := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(girth, girth, girth * 5.0)
@@ -525,6 +577,7 @@ func _missile(target: Vector3, flight: float, radius: float, power: float, girth
 	marker.material_override = mm
 	marker.position = target + Vector3(0, 0.05, 0)
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.visible = show_marker
 	add_child(marker)
 
 	var tw := create_tween()
