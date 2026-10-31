@@ -23,8 +23,9 @@ Verified on a physical iPhone 2026-10-31 (squads + trucks included; perf fine). 
 | Fire | ✅ | Tile CA (64×64 @ 1.5 m) with wind; colours painted onto the terrain. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
 | Soldiers | ✅ | Civilians (`INFANTRY`, coloured shirts) wander/panic/ragdoll; engineers chase & extinguish fires; `MILITARY` (olive, helmet) are squad members. Slim/avg/big body types. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). Walkers follow terrain height. |
 | Squads | ✅ | `squad.gd` + `cover.gd`. Tuning knobs are consts at the top of the file. Depot squads 4–6 at sandbags; up to 3 flagged **bases** (houses) with 10–15 men patrolling loops, each with an AA turret; 4-man escort at the compound. HOLD → ADVANCE toward a recent blast → FALLBACK (2 blasts/5 s near anchor; cover farther from blast, biased to compound) → SCATTER (no cover). ESCORT rings the HVT with 2 men on the camera side; a guard on the scope ray eats the round ("BODYGUARD"). Cover = sandbags, hedges, house corners, crater lips, truck flanks; dies with its chunk. Device-verified 2026-10-31. |
-| Trucks | 🧪 | `vehicle.gd` + `road_net.gd`. One per base, parked on the nearest road (its "motor pool", home) with a 6-man detachment. PARKED (unload, 8–40 s) → BOARDING → DRIVE along its **home road only** to a patrol point 14–22 m away → unload → drive home → repeat. Trucks sharing a road get opposite `patrol_dir`s (`WorldGen._assign_patrol_dirs`) so they never meet. `RoadNet.reach` is 30 m so routes stay in view. Moved in `_physics_process`. Blast within 12 m of a moving truck = stop & unload. Chassis lost → riders ejected, parts fly, fuel detonates like a barrel (+1 token, chains); that's the only way a truck leaves the map. Flanks are cover while parked. Knobs are consts at the top. Patrol version not yet on device. |
+| Trucks | ✅ | `vehicle.gd` + `road_net.gd`. One per base, parked on the nearest road (its "motor pool", home) with a 6-man detachment. PARKED (unload, 8–40 s) → BOARDING → DRIVE along its **home road only** to a patrol point 14–22 m away → unload → drive home → repeat. Trucks sharing a road get opposite `patrol_dir`s (`WorldGen._assign_patrol_dirs`) so they never meet. `RoadNet.reach` is 30 m so routes stay in view. Moved in `_physics_process`. Blast within 12 m of a moving truck = stop & unload. Chassis lost → riders ejected, parts fly, fuel detonates like a barrel (+1 token, chains); that's the only way a truck leaves the map. Flanks are cover while parked. Knobs are consts at the top. Device-verified 2026-10-31. |
 | Gunship | ✅ | `gunship.gd` (extends `Heli`). One per map, orbits the compound (r 16 m, 9 m up, ~29 s lap) with an 11 m AA dome (0.5 s lock, kills drones). In groups `gunships` + `aa`. Killed by: a strike whose tap lands on it — `Main._pick_gunship` retargets the missile to `predict(flight)` so it airbursts on the hull (hp 1.2, Hellfire kills) — or a sniper round within 0.9 m during the window ("GUNSHIP DOWN", 1200). Falls as a rigid body when dead. Device-verified 2026-10-31. |
+| Recon | 🧪 | `recon.gd`. Free `RECON` button (above NEW MAP), 12 s cooldown (`Hud.RECON_COOLDOWN`). Sweep ring from the view centre, then 3 s of no-depth-test markers: HVT red diamond + "HVT", AA turrets/gunship ember rings, barrels/trucks yellow dots, squads green dot + headcount at the centroid. Not yet in editor/device. |
 | Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
 | Strikes | ✅ | Hellfire r 3.5 (1 token), Tomahawk r 7 (4 tokens). Tokens: 6 max, start 1, 1 per 1 200 pts, +1 per barrel. |
 | AA turrets | ✅ | 14 m dome, 0.6 s lock. 60% of depots + always one at compound. 1.2 hp (Hellfire kills). |
@@ -62,7 +63,8 @@ scripts/
   hvt.gd          HUNKER→EVACUATE→WAITING/STRANDED→DONE; exposed/escaped/killed
   helipad.gd      pad + call_in(); heli.gd is the flying/shootable chopper (kill_score, _hull for subclasses)
   explosion_fx.gd burst particles, flash, scorch disc
-  hud.gd          all UI; scope overlay; result panel; perf readout
+  recon.gd        Recon.pulse(world, focus): sweep ring + through-roof markers, self-freeing
+  hud.gd          all UI; scope overlay; result panel; perf readout; RECON button
 ```
 
 **Key flows**
@@ -108,6 +110,7 @@ scripts/
 - **Gunship is a `Heli` subclass**, not a new body type: it reuses mesh, damage/destroy, debris registration and `explode`'s `b is Heli` branch. Only the orbit, dome and lock are new.
 - **Ordnance reaches the gunship by tap-retargeting, not by a proximity fuse.** A ground-aimed Hellfire (r 3.5) can't touch 9 m, so tapping the gunship aims the missile at its predicted orbit point. Deterministic orbit → the lead is exact; the ground marker floats at the aim point as a "lead" indicator. Proximity fusing on every missile was considered and dropped (hidden behaviour, spoils ground shots that happen to pass under it).
 - **One road per truck.** Roads are 4 m wide and trucks are kinematic, so two on one road pass through each other. Patrol points are taken along the home road only; trucks sharing a road patrol away from each other. `RoadNet.route` (intersection hops) is kept for convoys later.
+- **Recon is free and on a cooldown, not a token spend.** It's information for planning the Heavy → Drone → Sniper order and the prerequisite for multi-HVT; charging for it would make players fly blind. 12 s keeps it from being a permanent overlay.
 - **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
 
 ## 5. Known issues / tech debt
@@ -133,17 +136,16 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Device pass on truck patrols** — ghost flicker should be gone (physics-tick movement); trucks stay on their own road, cycling home ↔ patrol point. Watch for crossings at intersections and the LZ. Gunship and troop activity already passed on device 2026-10-31; still judge the 2.2 m tap-pick radius. Tune `Gunship.ALT/RADIUS/ANG_SPEED/RANGE` and the `Squad`/`Vehicle` const blocks from play.
-2. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels/squads through roofs for 3 s. Needed before multi-HVT.
-3. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
-4. **Mission ladder** — Suburbs (done) → Industrial (bunkers, pipelines, **fuel tanker convoys**, **APC** as armoured mobile cover, Hellfire-gated) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT, **tank** that shells the LZ until killed). Each is mostly a new `world_gen` recipe + 1–2 new prop/vehicle types built on `vehicle.gd`; convoys reuse `RoadNet`.
-5. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
-6. **Daily seed + best score** (`user://`). Cheap retention.
-7. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
-8. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
-9. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
-10. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
-11. **Perf pass** only if the device readout says so (see §5).
+1. **Device pass on recon** — marker sizes/colours at phone zoom, whether 3 s / 12 s feel right, whether squads need per-man dots instead of a centroid. Still judge the gunship's 2.2 m tap-pick radius; tune `Gunship.ALT/RADIUS/ANG_SPEED/RANGE` and the `Squad`/`Vehicle` const blocks from play.
+2. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+3. **Mission ladder** — Suburbs (done) → Industrial (bunkers, pipelines, **fuel tanker convoys**, **APC** as armoured mobile cover, Hellfire-gated) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT, **tank** that shells the LZ until killed). Each is mostly a new `world_gen` recipe + 1–2 new prop/vehicle types built on `vehicle.gd`; convoys reuse `RoadNet`.
+4. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
+5. **Daily seed + best score** (`user://`). Cheap retention.
+6. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+7. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+8. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
+9. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
+10. **Perf pass** only if the device readout says so (see §5).
 
 ## 7. How to run / ship
 
@@ -155,7 +157,7 @@ scripts/
 
 ## 8. Session log
 
-- **2026-10-31** — Device pass of squads/trucks passed (perf fine). Trucks now route the road grid between bases' motor pools (`road_net.gd`); squad/truck tuning knobs hoisted to const blocks, values unchanged pending play. Patrol gunship (`gunship.gd` extends `Heli`): compound orbit, airborne AA dome, killed by tap-targeted airburst strikes or a sniper round. `explode` learned airbursts. Device pass: gunship and troops good; cross-map truck routing felt wrong (trucks off-screen, "stuck", appearing/vanishing) → reworked to home ↔ nearby patrol point, reach 30 m. Second device pass: trucks ghost-flickered when moving (kinematic bodies driven from `_process`) and passed through each other → moved to `_physics_process`, one road per truck with opposite directions when shared.
+- **2026-10-31** — Device pass of squads/trucks passed (perf fine). Trucks now route the road grid between bases' motor pools (`road_net.gd`); squad/truck tuning knobs hoisted to const blocks, values unchanged pending play. Patrol gunship (`gunship.gd` extends `Heli`): compound orbit, airborne AA dome, killed by tap-targeted airburst strikes or a sniper round. `explode` learned airbursts. Device pass: gunship and troops good; cross-map truck routing felt wrong (trucks off-screen, "stuck", appearing/vanishing) → reworked to home ↔ nearby patrol point, reach 30 m. Second device pass: trucks ghost-flickered when moving (kinematic bodies driven from `_process`) and passed through each other → moved to `_physics_process`, one road per truck with opposite directions when shared; verified on device. Recon pulse added (`recon.gd`, RECON button).
 - **2026-10-30 (late night)** — Squads (`squad.gd`, `cover.gd`): depot fire teams, 3 flagged bases with 10–15 green military patrolling, HVT escort that blocks sniper rounds; blasts attract/suppress. Troop trucks (`vehicle.gd`) ferrying detachments along roads, ejecting riders and detonating when killed; bases get AA. Vehicle roadmap (gunship → tanker/APC → tank) agreed and slotted into Next. Session closed with clean tree; nothing yet on device.
 - **2026-10-30 (night)** — Terrain v2 built and verified in editor: heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Shakedown fixed: clockwise winding, sRGB vertex colours, hip-height walker origin, blast query excluding the heightfield (the real cause of "buildings don't collapse"). Sun made static; fire tuned down at chunk level.
 - **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.

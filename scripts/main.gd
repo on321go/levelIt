@@ -39,6 +39,7 @@ var buildings_down := 0
 
 var weapon: Weapon = Weapon.HELLFIRE
 var cooldown := 0.0
+var recon_cd := 0.0
 var cooldown_total := 1.0
 var cam_size := 90.0
 var shake := 0.0
@@ -75,6 +76,7 @@ func _ready() -> void:
 	hud.weapon_selected.connect(_on_weapon_selected)
 	hud.new_map_requested.connect(_on_new_map)
 	hud.skip_requested.connect(skip_sniper)
+	hud.recon_requested.connect(recon)
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_new_map)
 	hud.set_weapon(weapon)
@@ -187,6 +189,8 @@ func _regenerate(new_seed: int) -> void:
 	drone_pips = DRONE_PIPS
 	_pip_t = 0.0
 	hud.set_drone_pips(drone_pips, 0.0)
+	recon_cd = 0.0
+	hud.set_recon(0.0)
 
 
 # ---------------------------------------------------------------- frame
@@ -195,6 +199,9 @@ func _process(dt: float) -> void:
 	if cooldown > 0.0:
 		cooldown = maxf(cooldown - dt, 0.0)
 		hud.set_cooldown(cooldown / cooldown_total)
+	if recon_cd > 0.0:
+		recon_cd = maxf(recon_cd - dt, 0.0)
+		hud.set_recon(recon_cd / Hud.RECON_COOLDOWN)
 	if drone_pips < DRONE_PIPS:
 		_pip_t += dt
 		if _pip_t >= DRONE_RECHARGE:
@@ -319,6 +326,18 @@ func _on_weapon_selected(i: int) -> void:
 
 func _on_new_map() -> void:
 	_regenerate(randi())
+
+
+## Free intel on a cooldown: marks HVT / AA / fuel / squads through roofs for 3 s.
+func recon() -> void:
+	if recon_cd > 0.0 or _mission_over or world == null:
+		return
+	recon_cd = Hud.RECON_COOLDOWN
+	hud.set_recon(1.0)
+	var focus := _ground_point(get_viewport().get_visible_rect().size * 0.5)
+	if focus == Vector3.INF:
+		focus = cam_rig.global_position
+	Recon.pulse(world, focus)
 
 
 func _fire_at(screen: Vector2) -> void:

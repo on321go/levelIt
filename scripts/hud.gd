@@ -6,6 +6,9 @@ signal weapon_selected(index: int)
 signal new_map_requested
 signal skip_requested
 signal next_map_requested
+signal recon_requested
+
+const RECON_COOLDOWN := 12.0   # seconds; Main reads it
 
 var _score: Label
 var _mult: Label
@@ -18,6 +21,7 @@ var _cool: ProgressBar
 var _btn_hellfire: Button
 var _btn_tomahawk: Button
 var _btn_drone: Button
+var _btn_recon: Button
 var _pips: Label
 var _pip_bar: ProgressBar
 var _toast: Label
@@ -127,6 +131,10 @@ func _ready() -> void:
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nm.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_child(nm)
+	_btn_recon = _button("RECON", Color("5FA8B8"))
+	_btn_recon.custom_minimum_size = Vector2(150, 76)
+	_btn_recon.pressed.connect(func() -> void: recon_requested.emit())
+	nm.add_child(_btn_recon)
 	var btn_new := _button("NEW MAP", Color("6E7462"))
 	btn_new.custom_minimum_size = Vector2(150, 76)
 	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
@@ -188,6 +196,11 @@ func set_drone_pips(n: int, recharge_frac: float) -> void:
 
 func _on_drone() -> void:
 	weapon_selected.emit(2)
+
+
+func set_recon(frac: float) -> void:
+	_btn_recon.modulate.a = 1.0 if frac <= 0.0 else 0.45
+	_btn_recon.text = "RECON" if frac <= 0.0 else "RECON %d" % int(ceil(frac * RECON_COOLDOWN))
 
 
 func set_cooldown(frac: float) -> void:
