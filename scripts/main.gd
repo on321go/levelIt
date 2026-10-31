@@ -10,7 +10,8 @@ const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
 const THERMITE_R := 1.2          # contact radius: the roof it hits and whatever is just under
 const HOWITZER_SHELLS := 3
-const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m)
+const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m) when HOWITZER_WALK is 0
+const HOWITZER_WALK := 3.5       # m between shells, walking up the screen (0 = random cluster)
 const GUNRUN_MIN := 6.0          # shortest strip that fires (m)
 const GUNRUN_MAX := 30.0         # longer drags are cut here
 const GUNRUN_R := 1.5            # cannon hit radius (strip ≈ 3 m wide)
@@ -685,10 +686,18 @@ func _on_thermite_impact(pos: Vector3) -> void:
 func _howitzer(p: Vector3, gun: Gunship) -> void:
 	var ring := _ring_marker(p, HOWITZER_SPREAD + 1.0)
 	var base_ang := randf() * TAU
+	# Walking barrage: each shell lands HOWITZER_WALK m beyond the last, away
+	# from the camera (up the screen), starting just short of the tap.
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
 	for i in HOWITZER_SHELLS:
 		var flight := 0.7 + 0.5 * i
 		var scatter := Vector3.ZERO
-		if i > 0:
+		if HOWITZER_WALK > 0.0:
+			scatter = fwd * HOWITZER_WALK * (i - 0.5 * (HOWITZER_SHELLS - 1)) \
+					+ Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8))
+		elif i > 0:
 			var a := base_ang + TAU * i / HOWITZER_SHELLS + randf_range(-0.5, 0.5)
 			scatter = Vector3(cos(a), 0, sin(a)) * randf_range(HOWITZER_SPREAD * 0.5, HOWITZER_SPREAD)
 		else:
