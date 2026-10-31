@@ -161,14 +161,15 @@ scripts/
 ## 6. Next (ordered)
 
 1. **Device pass on Downtown and Military Base** — Downtown: perf (chunks) and tower collapse feel; Military: HESCO readability, HQ bunker toughness (Tomahawk to flush), strand the heli and watch the tank rescue, kill the tank on the run (two Hellfires / Tomahawk). Tune `Tank.RESCUE_SPEED`, `AA_RANGE`.
-2. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
-3. **Daily seed + best score** (`user://`). Cheap retention.
-4. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
-5. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
-6. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
-7. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
-8. **Perf pass** only if the device readout says so (see §5).
-9. **Bigger maps + airport** (Joey, 2026-10-31; later). Much larger world than 80 m — needs streaming/chunked generation (per-cell lazy build, cull far cells), a bigger or tiled heightfield, FireGrid/Terrain sized accordingly, and camera bounds. First new biome built on it: **airport** — runway + taxiways as terrain paint (reuse `RoadNet` for taxi routes), hangars (big fracturable sheds), fuel bowsers (barrels on wheels), and **airplanes that taxi and take off** (new `vehicle.gd`-style mover with a climb phase; a plane on the runway is a fat fuel target, a plane in the air is a gunship-style airburst target). Design questions before starting: does the mission ladder (#3) absorb it as a tier, and does the draw-call/`DEBRIS_CAP` budget need the per-building merged-mesh work from §5 first.
+2. **Paid SCOPE experiment** (Joey asked 2026-10-31 whether sniper should be available any time). Decision so far: not free — bullet-time + hitscan would out-earn drones and cheapen the HVT window. Try it as a token spend: SCOPE button, 1 token, ~8 s bullet-time, 3 rounds; rounds light barrels (chain starter), kill the gunship, drop bodyguards early, knock soldiers. HVT window stays free as the reward for the flush. Mostly an entry point into the existing scope path + a non-HVT target branch in `_sniper_shot`.
+3. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
+4. **Daily seed + best score** (`user://`). Cheap retention.
+5. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+6. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+7. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
+8. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
+9. **Perf pass** only if the device readout says so (see §5).
+10. **Bigger maps + airport** (Joey, 2026-10-31; later). Much larger world than 80 m — needs streaming/chunked generation (per-cell lazy build, cull far cells), a bigger or tiled heightfield, FireGrid/Terrain sized accordingly, and camera bounds. First new biome built on it: **airport** — runway + taxiways as terrain paint (reuse `RoadNet` for taxi routes), hangars (big fracturable sheds), fuel bowsers (barrels on wheels), and **airplanes that taxi and take off** (new `vehicle.gd`-style mover with a climb phase; a plane on the runway is a fat fuel target, a plane in the air is a gunship-style airburst target). Design questions before starting: does the mission ladder (#3) absorb it as a tier, and does the draw-call/`DEBRIS_CAP` budget need the per-building merged-mesh work from §5 first.
 
 ## 7. How to run / ship
 
