@@ -52,7 +52,8 @@ var sniper_active := false
 var sniper_rounds := SNIPER_ROUNDS
 var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
-const HVT_COUNT := 3             # pinned while multi-HVT is being tuned; 0 = random 1–3
+var tier := 0                    # index into Mission.TIERS; NEXT MAP after a win advances it
+var _last_success := false
 var hvt_killed := 0
 var hvt_escaped := 0
 var _sniper_queue: Array[Hvt] = []
@@ -82,7 +83,7 @@ func _ready() -> void:
 	hud.new_map_requested.connect(_on_new_map)
 	hud.skip_requested.connect(skip_sniper)
 	Game.points_popped.connect(_on_points_popped)
-	hud.next_map_requested.connect(_on_new_map)
+	hud.next_map_requested.connect(_on_next_map)
 	hud.set_weapon(weapon)
 	_regenerate(randi())
 
@@ -168,10 +169,8 @@ func _regenerate(new_seed: int) -> void:
 	fire_grid.setup(64, 1.5, rng)  # 96 m: 80 m play area + ramp to the outer plane
 	fire_grid.ignited.connect(_on_tile_ignited)
 
-	# Targets per map: HVT_COUNT, or a 40/40/20 roll for 1/2/3 when it's 0.
-	var roll := rng.randf()
-	var hvt_count := HVT_COUNT if HVT_COUNT > 0 else (1 if roll < 0.4 else (2 if roll < 0.8 else 3))
-	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, hvt_count)
+	var m := Mission.tier(tier)
+	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, m)
 	buildings_total = int(stats["buildings"])
 	buildings_down = 0
 	for b in get_tree().get_nodes_in_group("buildings"):
@@ -195,7 +194,7 @@ func _regenerate(new_seed: int) -> void:
 	if sniper_active:
 		_exit_sniper()
 	_end_bullet_time()
-	hud.set_seed(seed_value)
+	hud.set_seed(seed_value, String(m["name"]), tier + 1)
 	hud.set_wreckage(0.0)
 	cam_rig.position = Vector3.ZERO
 	cam_size = 90.0
@@ -337,6 +336,13 @@ func _on_weapon_selected(i: int) -> void:
 
 
 func _on_new_map() -> void:
+	_regenerate(randi())
+
+
+## Result panel: a win climbs the ladder, a loss replays the tier.
+func _on_next_map() -> void:
+	if _last_success:
+		tier = mini(tier + 1, Mission.count() - 1)
 	_regenerate(randi())
 
 
@@ -585,9 +591,11 @@ func _check_mission_end() -> void:
 	if _mission_over or hvt_killed + hvt_escaped < hvts.size():
 		return
 	_mission_over = true
+	_last_success = hvt_escaped == 0
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
 	get_tree().create_timer(2.2, true, false, true).timeout.connect(
-		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size()))
+		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(),
+			String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""))
 
 
 func _enter_sniper(h: Hvt) -> void:

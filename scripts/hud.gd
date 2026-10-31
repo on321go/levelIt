@@ -12,6 +12,7 @@ var _mult: Label
 var _chain_bar: ProgressBar
 var _wreck: Label
 var _hvts: Label
+var _btn_next: Button
 var _seed: Label
 var _meter: ProgressBar
 var _tokens: Label
@@ -212,8 +213,8 @@ func set_hvts(killed: int, escaped: int, total: int) -> void:
 	_hvts.text = "HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")
 
 
-func set_seed(s: int) -> void:
-	_seed.text = "seed %d" % s
+func set_seed(s: int, mission := "", tier := 1) -> void:
+	_seed.text = ("%s %d · seed %d" % [mission, tier, s]) if mission != "" else "seed %d" % s
 
 
 func toast(text: String, color := Color("E8C246")) -> void:
@@ -445,6 +446,7 @@ func _build_result(root: Control) -> void:
 	v.add_child(row)
 	var again := _button("NEXT MAP", Color("3F72E0"))
 	again.pressed.connect(func() -> void: next_map_requested.emit())
+	_btn_next = again
 	row.add_child(again)
 	var keep := _button("KEEP WRECKING", Color("6E7462"))
 	keep.custom_minimum_size = Vector2(260, 76)
@@ -452,7 +454,8 @@ func _build_result(root: Control) -> void:
 	row.add_child(keep)
 
 
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1) -> void:
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "") -> void:
+	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
 	if success:
 		_result_title.text = "TARGET ELIMINATED" if total == 1 else "ALL TARGETS ELIMINATED"
 	elif killed == 0:

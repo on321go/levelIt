@@ -12,7 +12,11 @@ const PILLAR := 0.45
 const WALL_T := 0.3
 
 
-static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float, hvt_count := 1) -> Dictionary:
+static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float, mission: Dictionary = {}) -> Dictionary:
+	var hvt_count: int = mission.get("hvt_count", 1)
+	var max_bases: int = mission.get("bases", 3)
+	var max_depots: int = mission.get("depots", 3)
+	var with_gunship: bool = mission.get("gunship", true)
 	var stats := {"buildings": 0, "soldiers": 0, "barrels": 0}
 	var hvts: Array[Hvt] = []
 	var compounds: Array[Vector3] = []
@@ -66,7 +70,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			station_done = true
 		elif r < 0.72:
 			_grove(world, rng, fg, lot, rng.randi_range(5, 9))
-		elif r < 0.84 and depots < 3:
+		elif r < 0.84 and depots < max_depots:
 			depots += 1
 			_depot(world, rng, fg, cover, lot, stats)
 			squad_lots.append(lot)
@@ -107,7 +111,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			_grove(world, rng, fg, lot, rng.randi_range(1, 3))
 	for i in compounds.size():
 		_place_hvt(world, rng, fg, stats, compounds[i], lzs[i])
-	if not compounds.is_empty():
+	if with_gunship and not compounds.is_empty():
 		# One patrol gunship per map, over a random compound.
 		var gun := Gunship.create_patrol(compounds[rng.randi() % compounds.size()])
 		world.add_child(gun)
@@ -121,7 +125,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var bases := 0
 	var trucks: Array[Vehicle] = []
 	for lot in house_lots:
-		if bases >= 3:
+		if bases >= max_bases:
 			break
 		if lot in compounds or _nearest(lot, compounds).distance_to(lot) < CELL * 1.5:
 			continue
