@@ -15,7 +15,7 @@ enum State { PARKED, BOARDING, DRIVE }
 ## TROOP: canvas-back truck with a 6-man detachment, fuel tank pops (+1 token).
 ## TANKER: no squad, big fuel burst; runs in a convoy that stops together.
 ## APC: armoured (Hellfire-gated), 8 men, no fuel burst; its flanks are cover.
-enum Kind { TROOP, TANKER, APC }
+enum Kind { TROOP, TANKER, APC, TANK }   # TANK is built by tank.gd (subclass)
 
 # --- tuning knobs -----------------------------------------------------------
 const SPEED := 6.5
@@ -333,11 +333,15 @@ func _on_chassis_lost(_c: Chunk) -> void:
 	for c in _parts:
 		if is_instance_valid(c) and not c.released:
 			c.shatter(global_position + Vector3(0, -0.5, 0), 1.2 if kind != Kind.APC else 0.8)
-	Game.add(400 if kind == Kind.TROOP else 500, true, global_position + Vector3(0, 1.5, 0))
+	var score := 400
+	match kind:
+		Kind.TANKER, Kind.APC: score = 500
+		Kind.TANK: score = 900
+	Game.add(score, true, global_position + Vector3(0, 1.5, 0))
 	if kind != Kind.APC:
-		# Fuel: a beat later, so the chassis is already flying. Tankers go big.
-		var r := 6.0 if kind == Kind.TANKER else 4.0
-		var pw := 1.5 if kind == Kind.TANKER else 1.2
+		# Fuel (or, for the tank, ammo) a beat later, so the chassis is already flying.
+		var r := 6.0 if kind == Kind.TANKER else (5.0 if kind == Kind.TANK else 4.0)
+		var pw := 1.5 if kind == Kind.TANKER else (1.3 if kind == Kind.TANK else 1.2)
 		get_tree().create_timer(0.3, true, false, true).timeout.connect(func() -> void:
 			if is_inside_tree():
 				detonated.emit(global_position + Vector3(0, 0.4, 0), r, pw))

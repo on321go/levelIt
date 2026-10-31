@@ -243,6 +243,11 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		_pipelines(world, roads, n_pipes, stats)
 	if bool(mission.get("hesco", false)):
 		_hesco(world, cover, roads)
+	if bool(mission.get("tank", false)) and not compounds.is_empty():
+		# One tank, parked on the road by the first HQ: mobile AA, and the HVT's
+		# armoured ride out if the heli goes down.
+		var tp: Vector3 = roads.snap(compounds[0])["pos"]
+		Tank.create_tank(world, cover, tp, roads)
 	for h in hvts:
 		var hp := h.compound.global_position
 		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)

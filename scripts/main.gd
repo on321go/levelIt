@@ -682,6 +682,7 @@ func _sniper_shot(screen: Vector2) -> void:
 	var hit_pos := Vector3.INF
 	var hit := false
 	var guard: Soldier = null
+	var armoured := false
 	var gunship: Gunship = null
 	# The patrol gunship is a legitimate target for the window: a round that
 	# passes within 0.9 m of its hull takes it down.
@@ -704,7 +705,10 @@ func _sniper_shot(screen: Vector2) -> void:
 			var lq := PhysicsRayQueryParameters3D.create(o, tp)
 			lq.exclude = [hvt.get_rid()]
 			var lr := get_world_3d().direct_space_state.intersect_ray(lq)
-			if lr.has("collider") and lr["collider"] is Soldier and not (lr["collider"] as Soldier).down:
+			if hvt.riding != null:
+				armoured = true
+				hit_pos = tp
+			elif lr.has("collider") and lr["collider"] is Soldier and not (lr["collider"] as Soldier).down:
 				guard = lr["collider"] as Soldier
 				hit_pos = lr["position"]
 			else:
@@ -723,6 +727,12 @@ func _sniper_shot(screen: Vector2) -> void:
 	if gunship:
 		gunship.destroy(o, 1.2)
 		hud.toast("GUNSHIP DOWN", Color("E8742F"))
+		if sniper_rounds <= 0:
+			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
+			_close_sniper_after(0.8)
+	elif armoured:
+		ExplosionFX.spawn(self, hit_pos, 0.5)
+		hud.toast("ARMOURED — BOMB THE TANK", Color("E8A33A"))
 		if sniper_rounds <= 0:
 			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
 			_close_sniper_after(0.8)

@@ -18,6 +18,7 @@ var compound: Building = null
 var extraction: Vector3 = Vector3.ZERO
 var helipad: Helipad = null
 var down := false
+var riding: Vehicle = null       # aboard the tank: hidden, armoured, position driven by it
 var is_exposed := false
 
 var _target := Vector3.ZERO
@@ -133,6 +134,35 @@ func _board() -> void:
 	escaped.emit(self)
 
 
+## Taken aboard an armoured vehicle (Tank rescue). Still "exposed" for the
+## scope, but rounds hit armour; ordnance has to kill the vehicle.
+func ride_in(v: Vehicle) -> void:
+	riding = v
+	_visual.visible = false
+	collision_layer = 0
+	collision_mask = 0
+
+
+## The vehicle made it off the map with him.
+func ride_escaped() -> void:
+	if down:
+		return
+	state = State.DONE
+	escaped.emit(self)
+
+
+## The vehicle died with him aboard.
+func ride_killed(at: Vector3) -> void:
+	riding = null
+	_visual.visible = true
+	collision_layer = 1
+	collision_mask = 1
+	global_position = at
+	var a := randf() * TAU
+	kill(Vector3(cos(a), 0, sin(a)) * 8.0 + Vector3.UP * 10.0)
+	Game.add(1000, true, at)
+
+
 func kill(impulse: Vector3) -> void:
 	if down:
 		return
@@ -149,7 +179,7 @@ func kill(impulse: Vector3) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if down or state == State.DONE:
+	if down or state == State.DONE or riding != null:
 		return
 	match state:
 		State.HUNKER:
