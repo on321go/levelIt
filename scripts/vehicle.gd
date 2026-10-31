@@ -76,8 +76,8 @@ func _build() -> void:
 	# Forward is -Z (Godot convention), matching _face().
 	_chassis = _part(Vector3(1.7, 0.45, 3.8), Vector3(0, 0.6, 0), Palette.ARMY_PANTS, 6.0, 1.3)
 	_chassis.lost.connect(_on_chassis_lost)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.25, 1.25]:
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.25, 1.25]:
 			var w := MeshInstance3D.new()
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.38
@@ -119,8 +119,8 @@ func _add_flank_cover() -> void:
 	if _cover == null or _chassis == null:
 		return
 	var right := Vector3(-_heading.z, 0, _heading.x)
-	for s in [-1.0, 1.0]:
-		for f in [-1.0, 1.0]:
+	for s: float in [-1.0, 1.0]:
+		for f: float in [-1.0, 1.0]:
 			var p := global_position + right * (s * 1.6) + _heading * (f * 1.0)
 			_flank_cover.append(_cover.add(p, _chassis))
 
