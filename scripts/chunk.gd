@@ -1,0 +1,155 @@
+class_name Chunk
+extends RigidBody3D
+## One piece of a fracturable structure (pillar, wall, slab, roof) or a loose
+## prop (fence rail, hedge, tree). Starts frozen as static geometry; released
+## into Jolt when it's hit hard enough or its building fails. Can burn.
+
+enum Kind { PILLAR, WALL, SLAB, ROOF, DECOR }
+
+var kind: Kind = Kind.WALL
+var building: Building = null
+var floor_idx := 0
+var hp := 1.0
+var flammable := true
+var burning := false
+var released := false
+
+var _dead := false
+var _burn_t := 0.0
+var _spread_t := 0.0
+var _check_t := 0.0
+var _landed_fire := false
+var _flame: GPUParticles3D = null
+var _fire_grid: FireGrid = null
+
+
+func _ready() -> void:
+	freeze = true
+	freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	can_sleep = true
+	add_to_group("chunks")
+	_check_t = randf() * 0.5
+
+
+func _grid() -> FireGrid:
+	if _fire_grid == null or not is_instance_valid(_fire_grid):
+		_fire_grid = get_tree().get_first_node_in_group("fire_grid") as FireGrid
+	return _fire_grid
+
+
+func release(impulse: Vector3 = Vector3.ZERO) -> void:
+	if released:
+		return
+	released = true
+	freeze = false
+	sleeping = false
+	if impulse != Vector3.ZERO:
+		apply_central_impulse(impulse)
+		apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * impulse.length() * 0.15)
+	Game.register_debris(self)
+	get_tree().create_timer(9.0 + randf() * 4.0).timeout.connect(_fade_out)
+
+
+func damage(amount: float, from: Vector3, power: float) -> void:
+	if _dead:
+		return
+	hp -= amount
+	if hp <= 0.0:
+		shatter(from, power)
+
+
+func shatter(from: Vector3, power: float) -> void:
+	if _dead:
+		return
+	_dead = true
+	var dir := global_position - from
+	dir.y = absf(dir.y) + 1.5
+	release(dir.normalized() * power * mass * 3.0)
+	if building:
+		building.on_chunk_lost(self)
+		building = null
+	Game.add(10)
+
+
+func ignite() -> void:
+	if burning or not flammable or _dead and released:
+		return
+	burning = true
+	if building:
+		building.notify_damage()
+	_burn_t = 10.0 + randf() * 6.0
+	_spread_t = 2.0
+	var mi := get_node_or_null("Mesh") as MeshInstance3D
+	if mi:
+		mi.material_override = Palette.mat(Palette.CHAR)
+	_flame = FirePool.make_flame(0.8)
+	if _flame:
+		add_child(_flame)
+		_flame.position = Vector3(0, 0.3, 0)
+	Game.add(5)
+
+
+func _physics_process(dt: float) -> void:
+	if burning:
+		_burn_t -= dt
+		_spread_t -= dt
+		if _spread_t <= 0.0:
+			_spread_t = 2.5
+			_spread_fire()
+		if _burn_t <= 0.0:
+			_burn_through()
+			return
+		if released and not _landed_fire and linear_velocity.length() < 0.6:
+			_landed_fire = true
+			var g := _grid()
+			if g and randf() < 0.5:
+				g.ignite(global_position, 0.8)
+	elif not released and floor_idx == 0 and flammable:
+		_check_t -= dt
+		if _check_t <= 0.0:
+			_check_t = 0.5
+			var g := _grid()
+			if g and g.is_burning_at(global_position):
+				ignite()
+
+
+func _spread_fire() -> void:
+	if building:
+		for c in building.chunks:
+			if c != self and is_instance_valid(c) and not c.burning \
+					and c.global_position.distance_to(global_position) < 2.6:
+				if randf() < 0.3:
+					c.ignite()
+					break
+	var g := _grid()
+	if g and randf() < 0.1:
+		g.ignite(global_position, 0.7)
+
+
+func _burn_through() -> void:
+	burning = false
+	if _flame:
+		_flame.emitting = false
+	if _dead:
+		return
+	_dead = true
+	release(Vector3.UP * mass * 1.5)
+	if building:
+		building.on_chunk_lost(self)
+		building = null
+	Game.add(10)
+
+
+func _fade_out() -> void:
+	if not is_inside_tree():
+		return
+	Game.unregister_debris(self)
+	collision_layer = 0
+	collision_mask = 0
+	var mi := get_node_or_null("Mesh")
+	var tw := create_tween()
+	if mi:
+		tw.tween_property(mi, "scale", Vector3.ONE * 0.01, 0.6)
+	else:
+		tw.tween_interval(0.1)
+	tw.tween_callback(queue_free)

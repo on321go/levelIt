@@ -1,0 +1,642 @@
+extends Node3D
+## Blow It Up — vertical slice.
+## Orthographic 30°/45° camera over a seeded suburb. Tap to strike, drag to
+## pan, pinch (or wheel) to zoom. Everything is built in code; main.tscn is
+## just this script on a Node3D.
+
+enum Weapon { HELLFIRE, TOMAHAWK, DRONE }
+
+const DRONE_PIPS := 3
+const DRONE_RECHARGE := 4.0
+
+const WORLD := 80.0
+const PITCH := 30.0
+const YAW := 45.0
+const CAM_DIST := 120.0
+const DAY_LENGTH := 180.0
+const DAY_SKY := Color("E2DAC8")
+const NIGHT_SKY := Color("2C3347")
+const DAY_AMB := Color(1.0, 0.97, 0.9)
+const NIGHT_AMB := Color(0.45, 0.52, 0.78)
+
+var cam_rig: Node3D
+var cam: Camera3D
+var sun: DirectionalLight3D
+var env: Environment
+var hud: Hud
+var world: Node3D
+var fire_grid: FireGrid
+var fire_pool: FirePool
+
+var rng := RandomNumberGenerator.new()
+var seed_value := 0
+var buildings_total := 0
+var buildings_down := 0
+
+var weapon: Weapon = Weapon.HELLFIRE
+var cooldown := 0.0
+var cooldown_total := 1.0
+var cam_size := 90.0
+var shake := 0.0
+var drone_pips := DRONE_PIPS
+var _pip_t := 0.0
+
+const SNIPER_ROUNDS := 3
+const SNIPER_TIME_SCALE := 0.25
+var scope_cam: Camera3D
+var sniper_active := false
+var sniper_rounds := SNIPER_ROUNDS
+var hvt: Hvt = null
+var _scope_look := Vector3.ZERO
+var _scope_offset := Vector3.ZERO
+var _sniper_closing := false
+var _sniper_t := 0.0
+var _mission_over := false
+const SNIPER_WINDOW := 12.0
+var time_of_day := 0.32
+
+var _touches: Dictionary = {}
+var _press_pos := Vector2.ZERO
+var _moved := false
+var _pinch_d := 0.0
+
+
+func _ready() -> void:
+	randomize()
+	_setup_environment()
+	_setup_camera()
+	_setup_ground()
+	hud = Hud.new()
+	add_child(hud)
+	hud.weapon_selected.connect(_on_weapon_selected)
+	hud.new_map_requested.connect(_on_new_map)
+	hud.skip_requested.connect(skip_sniper)
+	Game.points_popped.connect(_on_points_popped)
+	hud.next_map_requested.connect(_on_new_map)
+	hud.set_weapon(weapon)
+	_regenerate(randi())
+
+
+# ---------------------------------------------------------------- setup
+
+func _setup_environment() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = DAY_AMB
+	env.ambient_light_energy = 0.55
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	sun = DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 260.0
+	sun.light_energy = 1.2
+	add_child(sun)
+
+
+func _setup_camera() -> void:
+	cam_rig = Node3D.new()
+	cam_rig.rotation_degrees = Vector3(-PITCH, YAW, 0)
+	add_child(cam_rig)
+	cam = Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = cam_size
+	cam.near = 0.5
+	cam.far = 400.0
+	cam.position = Vector3(0, 0, CAM_DIST)
+	cam_rig.add_child(cam)
+	cam.current = true
+	scope_cam = Camera3D.new()
+	scope_cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+	scope_cam.fov = 14.0
+	scope_cam.near = 0.5
+	scope_cam.far = 600.0
+	add_child(scope_cam)
+
+
+func _setup_ground() -> void:
+	var ground := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(400, 2, 400)
+	cs.shape = bs
+	cs.position.y = -1.0
+	ground.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(400, 400)
+	mi.mesh = pm
+	mi.material_override = Palette.mat(Palette.LAND)
+	mi.position.y = -0.02
+	ground.add_child(mi)
+	add_child(ground)
+
+
+func _regenerate(new_seed: int) -> void:
+	if world:
+		world.free()
+	Game.reset()
+	seed_value = new_seed
+	rng.seed = new_seed
+	world = Node3D.new()
+	add_child(world)
+	fire_pool = FirePool.new()
+	world.add_child(fire_pool)
+	fire_grid = FireGrid.new()
+	world.add_child(fire_grid)
+	fire_grid.fire_pool = fire_pool
+	fire_grid.setup(54, 1.5, rng)
+	fire_grid.ignited.connect(_on_tile_ignited)
+
+	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD)
+	buildings_total = int(stats["buildings"])
+	buildings_down = 0
+	for b in get_tree().get_nodes_in_group("buildings"):
+		if b is Building:
+			b.collapsed.connect(_on_building_collapsed)
+	for bar in get_tree().get_nodes_in_group("barrels"):
+		if bar is Barrel:
+			bar.detonated.connect(_on_barrel)
+	hvt = stats.get("hvt") as Hvt
+	if hvt:
+		hvt.exposed.connect(_on_hvt_exposed)
+		hvt.escaped.connect(_on_hvt_escaped)
+		hvt.killed.connect(_on_hvt_killed)
+	_mission_over = false
+	hud.hide_result()
+	if sniper_active:
+		_exit_sniper()
+	hud.set_seed(seed_value)
+	hud.set_wreckage(0.0)
+	cam_rig.position = Vector3.ZERO
+	cam_size = 90.0
+	drone_pips = DRONE_PIPS
+	_pip_t = 0.0
+	hud.set_drone_pips(drone_pips, 0.0)
+
+
+# ---------------------------------------------------------------- frame
+
+func _process(dt: float) -> void:
+	if cooldown > 0.0:
+		cooldown = maxf(cooldown - dt, 0.0)
+		hud.set_cooldown(cooldown / cooldown_total)
+	if drone_pips < DRONE_PIPS:
+		_pip_t += dt
+		if _pip_t >= DRONE_RECHARGE:
+			_pip_t -= DRONE_RECHARGE
+			drone_pips += 1
+		hud.set_drone_pips(drone_pips, _pip_t / DRONE_RECHARGE)
+	shake = maxf(shake - dt * 1.6, 0.0)
+	cam.size = lerpf(cam.size, cam_size, minf(dt * 10.0, 1.0))
+	cam.position = Vector3(0, 0, CAM_DIST) + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake
+	time_of_day = fmod(time_of_day + dt / DAY_LENGTH, 1.0)
+	_update_sun()
+	if sniper_active and hvt and is_instance_valid(hvt):
+		var rdt := dt / maxf(Engine.time_scale, 0.01)
+		_sniper_t += rdt
+		if _sniper_t >= SNIPER_WINDOW and not _sniper_closing:
+			hud.toast("WINDOW CLOSED", Color("E8A33A"))
+			_close_sniper_after(0.1)
+		var tgt := hvt.global_position + Vector3(0, 0.4, 0)
+		scope_cam.global_position = scope_cam.global_position.lerp(tgt + _scope_offset, minf(rdt * 4.0, 1.0))
+		_scope_look = _scope_look.lerp(tgt, minf(rdt * 2.2, 1.0))
+		scope_cam.look_at(_scope_look, Vector3.UP)
+
+
+func _update_sun() -> void:
+	var day := 0.5 - 0.5 * cos(time_of_day * TAU)
+	var elev := lerpf(-12.0, 62.0, day)
+	var lit := clampf(elev / 20.0, 0.0, 1.0)
+	sun.rotation_degrees = Vector3(-maxf(elev, 1.0), lerpf(-60.0, 240.0, time_of_day), 0)
+	sun.light_energy = lerpf(0.0, 1.3, lit)
+	sun.shadow_enabled = elev > 3.0
+	sun.light_color = Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.98, 0.93), clampf((elev - 10.0) / 40.0, 0.0, 1.0))
+	env.ambient_light_color = NIGHT_AMB.lerp(DAY_AMB, lit)
+	env.ambient_light_energy = lerpf(0.75, 0.55, lit)
+	env.background_color = NIGHT_SKY.lerp(DAY_SKY, lit)
+
+
+# ---------------------------------------------------------------- input
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			_touches[e.index] = e.position
+			if _touches.size() == 1:
+				_press_pos = e.position
+				_moved = false
+			else:
+				_moved = true
+				_pinch_d = _pinch_distance()
+		else:
+			_touches.erase(e.index)
+			if e.index == 0 and not _moved and _touches.is_empty():
+				if sniper_active:
+					_sniper_shot(e.position)
+				else:
+					_fire_at(e.position)
+			if _touches.size() < 2:
+				_pinch_d = 0.0
+	elif e is InputEventScreenDrag:
+		_touches[e.index] = e.position
+		if _touches.size() == 1:
+			if (e.position - _press_pos).length() > 14.0:
+				_moved = true
+			if _moved and not sniper_active:
+				_pan(e.relative)
+		else:
+			var d := _pinch_distance()
+			if _pinch_d > 0.0 and d > 0.0:
+				cam_size = clampf(cam_size * _pinch_d / d, 14.0, 160.0)
+			_pinch_d = d
+	elif e is InputEventMagnifyGesture:
+		cam_size = clampf(cam_size / e.factor, 14.0, 160.0)
+	elif e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_size = clampf(cam_size * 0.9, 14.0, 160.0)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_size = clampf(cam_size / 0.9, 14.0, 160.0)
+
+
+func _pinch_distance() -> float:
+	if _touches.size() < 2:
+		return 0.0
+	var pts: Array = _touches.values()
+	var a: Vector2 = pts[0]
+	var b: Vector2 = pts[1]
+	return a.distance_to(b)
+
+
+func _pan(rel: Vector2) -> void:
+	var vp_h := float(get_viewport().get_visible_rect().size.y)
+	var upp := cam_size / vp_h
+	var right := cam.global_transform.basis.x
+	right.y = 0.0
+	right = right.normalized()
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var move := (-rel.x * right - rel.y * fwd / sin(deg_to_rad(PITCH))) * upp
+	var p := cam_rig.position + move
+	var lim := WORLD * 0.6
+	cam_rig.position = Vector3(clampf(p.x, -lim, lim), 0.0, clampf(p.z, -lim, lim))
+
+
+func _ground_point(screen: Vector2) -> Vector3:
+	var o := cam.project_ray_origin(screen)
+	var d := cam.project_ray_normal(screen)
+	if absf(d.y) < 0.0001:
+		return Vector3.INF
+	var t := -o.y / d.y
+	if t < 0.0:
+		return Vector3.INF
+	return o + d * t
+
+
+# ---------------------------------------------------------------- strikes
+
+func _on_weapon_selected(i: int) -> void:
+	weapon = i as Weapon
+	hud.set_weapon(i)
+
+
+func _on_new_map() -> void:
+	_regenerate(randi())
+
+
+func _fire_at(screen: Vector2) -> void:
+	var p := _ground_point(screen)
+	if p == Vector3.INF:
+		return
+	if weapon == Weapon.DRONE:
+		if drone_pips <= 0:
+			hud.toast("RECHARGING", Color("7EC3D6"))
+			return
+		drone_pips -= 1
+		hud.set_drone_pips(drone_pips, _pip_t / DRONE_RECHARGE)
+		var d := Drone.launch(self, _edge_point_toward(p), p)
+		d.impact.connect(_on_drone_impact)
+		return
+	if cooldown > 0.0:
+		return
+	match weapon:
+		Weapon.HELLFIRE:
+			if not Game.spend_tokens(Game.HELLFIRE_COST):
+				hud.toast("NEED 1 TOKEN", Color("E8473A"))
+				return
+			cooldown_total = 0.9
+			cooldown = cooldown_total
+			_missile(p, 0.4, 3.5, 1.0, 0.25)
+		Weapon.TOMAHAWK:
+			if not Game.spend_tokens(Game.TOMAHAWK_COST):
+				hud.toast("NEED %d TOKENS" % Game.TOMAHAWK_COST, Color("E8473A"))
+				return
+			cooldown_total = 1.6
+			cooldown = cooldown_total
+			_missile(p, 1.3, 7.0, 1.9, 0.5)
+
+
+func _edge_point_toward(p: Vector3) -> Vector3:
+	# Drones come in from the camera's bottom edge so the player sees the whole run.
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var edge := WORLD * 0.5 + 12.0
+	return Vector3(p.x, 0.0, p.z) - fwd * edge + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
+
+
+func _on_drone_impact(pos: Vector3) -> void:
+	explode(pos, 2.2, 0.75)
+
+
+func _missile(target: Vector3, flight: float, radius: float, power: float, girth: float) -> void:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(girth, girth, girth * 5.0)
+	m.mesh = bm
+	m.material_override = Palette.mat(Palette.GLASS)
+	add_child(m)
+	var start := target + Vector3(18.0, 40.0, 18.0)
+	m.look_at_from_position(start, target, Vector3.UP)
+
+	var marker := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = 0.02
+	cm.radial_segments = 32
+	cm.rings = 1
+	marker.mesh = cm
+	var mm := StandardMaterial3D.new()
+	mm.albedo_color = Color(0.9, 0.25, 0.2, 0.3)
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker.material_override = mm
+	marker.position = target + Vector3(0, 0.05, 0)
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(marker)
+
+	var tw := create_tween()
+	tw.tween_property(m, "global_position", target, flight).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_callback(_impact.bind(m, marker, target, radius, power))
+
+
+func _impact(missile: Node, marker: Node, pos: Vector3, radius: float, power: float) -> void:
+	missile.queue_free()
+	marker.queue_free()
+	explode(pos, radius, power)
+
+
+func explode(pos: Vector3, radius: float, power: float) -> void:
+	ExplosionFX.spawn(self, pos, radius)
+	Sfx.play("boom_big" if radius >= 5.0 else "boom", 0.0 if radius >= 5.0 else -3.0, 0.15)
+	shake = maxf(shake, radius * 0.07)
+
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	var s := SphereShape3D.new()
+	s.radius = radius
+	q.shape = s
+	q.transform = Transform3D(Basis(), pos)
+	q.collide_with_areas = false
+	for h in space.intersect_shape(q, 512):
+		var b: Object = h["collider"]
+		if not (b is Node3D):
+			continue
+		var bp: Vector3 = (b as Node3D).global_position
+		var fall := clampf(1.0 - bp.distance_to(pos) / radius, 0.0, 1.0)
+		if b is Chunk:
+			var c := b as Chunk
+			if fall > 0.55 and randf() < 0.22:
+				c.ignite()
+			if c.released:
+				var dir := bp - pos
+				dir.y += radius * 0.4
+				c.apply_central_impulse(dir.normalized() * power * fall * c.mass * 5.0)
+			else:
+				c.damage(power * fall * 1.7, pos, power * 4.0)
+		elif b is Soldier:
+			var dir := bp - pos
+			dir.y = 0.0
+			if dir.length() < 0.2:
+				dir = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+			dir = dir.normalized()
+			# Cartoon launch: strong outward shove plus a big vertical kick.
+			var v := (10.0 + 14.0 * fall) * power
+			(b as Soldier).knock(dir * v + Vector3.UP * v * 0.8)
+		elif b is Heli:
+			(b as Heli).damage(power * fall * 1.5, pos, power)
+		elif b is AaTurret:
+			(b as AaTurret).damage(power * fall * 1.5, pos, power)
+		elif b is Hvt:
+			if (b as Hvt).is_sheltered():
+				(b as Hvt).evacuate()
+				continue
+			var hd := bp - pos
+			hd.y = 0.0
+			hd = hd.normalized() if hd.length() > 0.2 else Vector3(1, 0, 0)
+			var hv := (10.0 + 14.0 * fall) * power
+			(b as Hvt).kill(hd * hv + Vector3.UP * hv * 0.8)
+			Game.add(1000, true, bp + Vector3(0, 1, 0))
+			Sfx.play("sting")
+			hud.toast("HVT DOWN", Color("E8473A"))
+		elif b is Barrel:
+			(b as Barrel).hit()
+		elif b is RigidBody3D and not (b as RigidBody3D).freeze:
+			(b as RigidBody3D).apply_central_impulse((bp - pos).normalized() * power * fall * 4.0)
+
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var sol := n as Soldier
+		if sol == null or sol.down:
+			continue
+		var d := sol.global_position.distance_to(pos)
+		if d >= radius and d < radius * 2.8:
+			sol.panic(pos)
+
+	fire_grid.ignite(pos, radius * 0.35)
+
+
+# ---------------------------------------------------------------- events
+
+func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
+	Game.add_tokens(1)
+	Sfx.play("ding", -4.0, 0.0)
+	hud.toast("KABOOM  +1 TOKEN", Color("E8742F"))
+	explode(pos, radius, power)
+
+
+func _on_building_collapsed() -> void:
+	buildings_down += 1
+	shake = maxf(shake, 0.5)
+	hud.toast("COLLAPSE!")
+	hud.set_wreckage(float(buildings_down) / maxf(float(buildings_total), 1.0))
+
+
+func _on_tile_ignited(pos: Vector3) -> void:
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var sol := n as Soldier
+		if sol and not sol.down and sol.role == Soldier.Role.INFANTRY \
+				and sol.global_position.distance_to(pos) < 3.0:
+			sol.panic(pos)
+
+
+# ---------------------------------------------------------------- sniper
+
+func _on_hvt_exposed(h: Hvt) -> void:
+	if sniper_active or h.down:
+		return
+	_enter_sniper(h)
+
+
+func _on_hvt_escaped(_h: Hvt) -> void:
+	hud.toast("HVT ESCAPED", Color("E8473A"))
+	if sniper_active:
+		_exit_sniper()
+	_mission_end(false)
+
+
+func _on_hvt_killed(_h: Hvt) -> void:
+	_mission_end(true)
+
+
+func _mission_end(success: bool) -> void:
+	if _mission_over:
+		return
+	_mission_over = true
+	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
+	get_tree().create_timer(2.2, true, false, true).timeout.connect(hud.show_result.bind(success, Game.score, wreck))
+
+
+func _enter_sniper(h: Hvt) -> void:
+	sniper_active = true
+	_sniper_closing = false
+	_sniper_t = 0.0
+	sniper_rounds = SNIPER_ROUNDS
+	Engine.time_scale = SNIPER_TIME_SCALE
+	# Scope sits behind-and-above relative to the current isometric view.
+	var fwd := -cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	_scope_offset = -fwd * 26.0 + Vector3.UP * 11.0
+	var tgt := h.global_position + Vector3(0, 0.4, 0)
+	scope_cam.global_transform = cam.global_transform
+	_scope_look = tgt + fwd * 3.0
+	scope_cam.current = true
+	Sfx.play("lock")
+	hud.show_scope(true)
+	hud.set_rounds(sniper_rounds)
+	hud.toast("TARGET EXPOSED", Color("7EC3D6"))
+
+
+func _exit_sniper() -> void:
+	sniper_active = false
+	Engine.time_scale = 1.0
+	cam.current = true
+	hud.show_scope(false)
+
+
+func _close_sniper_after(delay: float) -> void:
+	if _sniper_closing:
+		return
+	_sniper_closing = true
+	get_tree().create_timer(delay, true, false, true).timeout.connect(_exit_sniper)
+
+
+func skip_sniper() -> void:
+	if sniper_active:
+		_exit_sniper()
+
+
+func _sniper_shot(screen: Vector2) -> void:
+	if not sniper_active or _sniper_closing or sniper_rounds <= 0:
+		return
+	sniper_rounds -= 1
+	hud.set_rounds(sniper_rounds)
+	var o := scope_cam.project_ray_origin(screen)
+	var d := scope_cam.project_ray_normal(screen)
+	var hit_pos := Vector3.INF
+	var hit := false
+	if hvt and is_instance_valid(hvt) and not hvt.down:
+		var tp := hvt.global_position + Vector3(0, 0.3, 0)
+		var t := (tp - o).dot(d)
+		var closest := o + d * t
+		if t > 0.0 and closest.distance_to(tp) < 0.75:
+			hit = true
+			hit_pos = tp
+	if not hit:
+		var q := PhysicsRayQueryParameters3D.create(o, o + d * 400.0)
+		var res := get_world_3d().direct_space_state.intersect_ray(q)
+		if res.has("position"):
+			hit_pos = res["position"]
+		elif absf(d.y) > 0.0001:
+			hit_pos = o + d * (-o.y / d.y)
+	_tracer(o, hit_pos)
+	Sfx.play("crack", 0.0, 0.1)
+	shake = maxf(shake, 0.25)
+	if hit:
+		var dir := d
+		dir.y = 0.0
+		dir = dir.normalized()
+		hvt.kill(dir * 14.0 + Vector3.UP * 9.0)
+		Game.add(2000, true, hit_pos + Vector3(0, 1, 0))
+		Sfx.play("sting")
+		hud.toast("TARGET DOWN", Color("E8473A"))
+		_close_sniper_after(1.6)
+	else:
+		if hit_pos != Vector3.INF:
+			ExplosionFX.spawn(self, hit_pos, 0.5)
+		if sniper_rounds <= 0:
+			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
+			_close_sniper_after(0.8)
+
+
+func _tracer(from: Vector3, to: Vector3) -> void:
+	if to == Vector3.INF:
+		return
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	var length := from.distance_to(to)
+	bm.size = Vector3(0.05, 0.05, length)
+	m.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.9, 0.6)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.material_override = mat
+	add_child(m)
+	m.look_at_from_position((from + to) * 0.5, to, Vector3.UP)
+	get_tree().create_timer(0.12, true, false, true).timeout.connect(m.queue_free)
+
+
+# ---------------------------------------------------------------- popups
+
+var _popups := 0
+
+func _on_points_popped(points: int, pos: Vector3) -> void:
+	if _popups >= 24:
+		return
+	_popups += 1
+	var l := Label3D.new()
+	l.text = "+%d" % points
+	l.font_size = 96 if points >= 1000 else (72 if points >= 300 else 56)
+	l.pixel_size = 0.02
+	l.modulate = Color("F2D872") if points < 1000 else Color("E8473A")
+	l.outline_modulate = Color(0, 0, 0, 0.8)
+	l.outline_size = 14
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.fixed_size = false
+	add_child(l)
+	l.global_position = pos + Vector3(0, 1.2, 0)
+	var tw := create_tween()
+	tw.tween_property(l, "global_position", pos + Vector3(0, 4.5, 0), 1.1).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 1.1).set_ease(Tween.EASE_IN)
+	tw.tween_callback(_popup_done.bind(l))
+
+
+func _popup_done(l: Node) -> void:
+	_popups -= 1
+	l.queue_free()

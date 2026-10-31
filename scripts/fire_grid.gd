@@ -1,0 +1,236 @@
+class_name FireGrid
+extends Node3D
+## Ground as a cellular automaton. Each tile has fuel; burning tiles consume it
+## and spread to 4-neighbours with a wind bias. The tiles are also the visible
+## ground (one MultiMesh, per-instance colour), so grass → fire → char is just
+## a colour write. Buildings, trees and barrels poll `is_burning_at` on their
+## own tile; burning debris that lands calls `ignite`.
+
+signal ignited(pos: Vector3)
+
+const TICK := 0.4
+const SPREAD := 0.09
+const BURN_RATE := 0.1
+const NEIGHBOURS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+var size := 40
+var tile := 1.5
+var origin := Vector3.ZERO
+var wind := Vector2(0.7, 0.3)
+var fuel := PackedFloat32Array()
+var heat := PackedFloat32Array()
+var burning := PackedByteArray()
+var burnt := PackedByteArray()
+var base_color := PackedColorArray()
+var burning_set: Dictionary = {}
+var tiles_burnt := 0
+var fire_pool: FirePool = null
+
+var _mm: MultiMesh
+var _acc := 0.0
+
+
+func setup(n: int, t: float, rng: RandomNumberGenerator) -> void:
+	add_to_group("fire_grid")
+	size = n
+	tile = t
+	origin = Vector3(-n * t * 0.5, 0.0, -n * t * 0.5)
+	wind = Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized() * rng.randf_range(0.3, 0.9)
+	var count := n * n
+	fuel.resize(count)
+	heat.resize(count)
+	burning.resize(count)
+	burnt.resize(count)
+	base_color.resize(count)
+	burning.fill(0)
+	burnt.fill(0)
+
+	var noise := FastNoiseLite.new()
+	noise.seed = rng.randi()
+	noise.frequency = 0.07
+	var noise2 := FastNoiseLite.new()
+	noise2.seed = rng.randi()
+	noise2.frequency = 0.035
+
+	_mm = MultiMesh.new()
+	_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_mm.use_colors = true
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(t, t)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	m.metallic_specular = 0.0
+	pm.material = m
+	_mm.mesh = pm
+	_mm.instance_count = count
+
+	for i in count:
+		var x := i % n
+		@warning_ignore("integer_division")
+		var z := i / n
+		var g := clampf(noise.get_noise_2d(x, z) * 0.5 + 0.5, 0.0, 1.0)
+		var c := Palette.GRASS.lerp(Palette.GRASS_D, g)
+		var f := 0.55 + 0.45 * g
+		if noise2.get_noise_2d(x, z) > 0.28:
+			c = Palette.LAND.lerp(Palette.DIRT, g * 0.5)
+			f = 1.0
+		base_color[i] = c
+		fuel[i] = f
+		heat[i] = 0.0
+		_mm.set_instance_transform(i, Transform3D(Basis(), tile_center(x, z)))
+		_mm.set_instance_color(i, c)
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = _mm
+	mmi.position.y = 0.01
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
+func tile_center(x: int, z: int) -> Vector3:
+	return origin + Vector3((x + 0.5) * tile, 0.0, (z + 0.5) * tile)
+
+
+func _center_of(i: int) -> Vector3:
+	@warning_ignore("integer_division")
+	return tile_center(i % size, i / size)
+
+
+func index_at(p: Vector3) -> int:
+	var x := int(floor((p.x - origin.x) / tile))
+	var z := int(floor((p.z - origin.z) / tile))
+	if x < 0 or z < 0 or x >= size or z >= size:
+		return -1
+	return z * size + x
+
+
+func clear_fuel_rect(center: Vector3, half: Vector2, color: Color) -> void:
+	for i in size * size:
+		var c := _center_of(i)
+		if absf(c.x - center.x) <= half.x and absf(c.z - center.z) <= half.y:
+			fuel[i] = 0.0
+			base_color[i] = color
+			_mm.set_instance_color(i, color)
+
+
+func add_fuel(p: Vector3, amt: float) -> void:
+	var i := index_at(p)
+	if i >= 0 and burnt[i] == 0:
+		fuel[i] = minf(fuel[i] + amt, 2.5)
+
+
+func is_burning_at(p: Vector3) -> bool:
+	var i := index_at(p)
+	return i >= 0 and burning[i] == 1
+
+
+func is_burning_near(p: Vector3, r: float) -> bool:
+	for i in burning_set:
+		if _center_of(i).distance_to(p) <= r:
+			return true
+	return false
+
+
+func nearest_fire(p: Vector3, max_r: float) -> Vector3:
+	var best := Vector3.INF
+	var bd := max_r
+	for i in burning_set:
+		var c := _center_of(i)
+		var d := c.distance_to(p)
+		if d < bd:
+			bd = d
+			best = c
+	return best
+
+
+func ignite(p: Vector3, radius: float) -> void:
+	var r2 := radius * radius
+	var x0 := clampi(int(floor((p.x - origin.x - radius) / tile)), 0, size - 1)
+	var x1 := clampi(int(floor((p.x - origin.x + radius) / tile)), 0, size - 1)
+	var z0 := clampi(int(floor((p.z - origin.z - radius) / tile)), 0, size - 1)
+	var z1 := clampi(int(floor((p.z - origin.z + radius) / tile)), 0, size - 1)
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1):
+			var c := tile_center(x, z)
+			var dx := c.x - p.x
+			var dz := c.z - p.z
+			if dx * dx + dz * dz <= r2:
+				_light(z * size + x)
+
+
+func extinguish(p: Vector3, r: float, dt: float) -> void:
+	var out: Array[int] = []
+	for i in burning_set:
+		if _center_of(i).distance_to(p) <= r:
+			heat[i] -= dt * 0.7
+			if heat[i] <= 0.0:
+				out.append(i)
+	for i in out:
+		_put_out(i, false)
+
+
+func _light(i: int) -> void:
+	if burning[i] == 1 or burnt[i] == 1 or fuel[i] < 0.08:
+		return
+	burning[i] = 1
+	heat[i] = 1.0
+	burning_set[i] = true
+	_mm.set_instance_color(i, Palette.FIRE)
+	var c := _center_of(i)
+	if fire_pool:
+		fire_pool.claim(i, c + Vector3(0, 0.1, 0))
+	Game.add(5)
+	ignited.emit(c)
+
+
+func _put_out(i: int, consumed: bool) -> void:
+	burning[i] = 0
+	burning_set.erase(i)
+	if fire_pool:
+		fire_pool.release(i)
+	if consumed:
+		burnt[i] = 1
+		tiles_burnt += 1
+		fuel[i] = 0.0
+		_mm.set_instance_color(i, Palette.CHAR.lerp(Palette.DIRT, 0.35))
+	else:
+		fuel[i] *= 0.35
+		_mm.set_instance_color(i, base_color[i].darkened(0.3))
+
+
+func _process(dt: float) -> void:
+	if burning_set.is_empty():
+		return
+	_acc += dt
+	while _acc >= TICK:
+		_acc -= TICK
+		_tick()
+
+
+func _tick() -> void:
+	var to_light: Array[int] = []
+	var to_out: Array[int] = []
+	for i in burning_set:
+		fuel[i] -= BURN_RATE
+		if fuel[i] <= 0.0:
+			to_out.append(i)
+			continue
+		var x: int = i % size
+		@warning_ignore("integer_division")
+		var z: int = i / size
+		for n: Vector2i in NEIGHBOURS:
+			var nx: int = x + n.x
+			var nz: int = z + n.y
+			if nx < 0 or nz < 0 or nx >= size or nz >= size:
+				continue
+			var j := nz * size + nx
+			if burning[j] == 1 or burnt[j] == 1 or fuel[j] < 0.08:
+				continue
+			var bias: float = 1.0 + (float(n.x) * wind.x + float(n.y) * wind.y) * 0.7
+			if randf() < SPREAD * bias * fuel[j]:
+				to_light.append(j)
+	for i in to_out:
+		_put_out(i, true)
+	for j in to_light:
+		_light(j)

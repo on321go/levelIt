@@ -1,0 +1,449 @@
+class_name Hud
+extends CanvasLayer
+## Score / chain / meter / weapon picker. Built in code, thumb-sized.
+
+signal weapon_selected(index: int)
+signal new_map_requested
+signal skip_requested
+signal next_map_requested
+
+var _score: Label
+var _mult: Label
+var _chain_bar: ProgressBar
+var _wreck: Label
+var _seed: Label
+var _meter: ProgressBar
+var _tokens: Label
+var _cool: ProgressBar
+var _btn_hellfire: Button
+var _btn_tomahawk: Button
+var _btn_drone: Button
+var _pips: Label
+var _pip_bar: ProgressBar
+var _toast: Label
+var _toast_tw: Tween
+var _scope: Control
+var _rounds: Label
+var _result: PanelContainer
+var _result_title: Label
+var _result_body: Label
+
+
+func _ready() -> void:
+	add_to_group("hud")
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	var margin := 28.0
+	var top := 70.0
+
+	var tl := VBoxContainer.new()
+	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tl.position = Vector2(margin, top)
+	root.add_child(tl)
+	_score = _label(tl, "0", 52, Color.WHITE)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	tl.add_child(row)
+	_mult = _label(row, "", 34, Color("E8A33A"))
+	_chain_bar = _bar(Vector2(150, 12), Color("E8A33A"))
+	_chain_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_chain_bar)
+
+	var tr := VBoxContainer.new()
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.anchor_left = 1.0
+	tr.anchor_right = 1.0
+	tr.offset_left = -360
+	tr.offset_right = -margin
+	tr.offset_top = top
+	tr.offset_bottom = top + 120
+	root.add_child(tr)
+	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
+	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_seed = _label(tr, "", 20, Color(1, 1, 1, 0.7))
+	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	_toast = _label(root, "", 44, Color("E8C246"))
+	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast.anchor_left = 0.0
+	_toast.anchor_right = 1.0
+	_toast.offset_left = 0
+	_toast.offset_right = 0
+	_toast.offset_top = top + 160
+	_toast.offset_bottom = top + 230
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.modulate.a = 0.0
+
+	var bottom := HBoxContainer.new()
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.anchor_top = 1.0
+	bottom.anchor_bottom = 1.0
+	bottom.anchor_left = 0.0
+	bottom.anchor_right = 1.0
+	bottom.offset_left = margin
+	bottom.offset_right = -margin
+	bottom.offset_top = -(margin + 150)
+	bottom.offset_bottom = -margin
+	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom.add_theme_constant_override("separation", 12)
+	root.add_child(bottom)
+
+	var dr := VBoxContainer.new()
+	dr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dr.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_child(dr)
+	_pips = _label(dr, "● ● ●", 22, Color("7EC3D6"))
+	_pips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pip_bar = _bar(Vector2(200, 8), Color("7EC3D6"))
+	dr.add_child(_pip_bar)
+	_btn_drone = _button("DRONE", Color("3F6E91"))
+	_btn_drone.custom_minimum_size = Vector2(200, 76)
+	_btn_drone.pressed.connect(_on_drone)
+	dr.add_child(_btn_drone)
+
+	var hf := VBoxContainer.new()
+	hf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hf.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_child(hf)
+	_cool = _bar(Vector2(200, 10), Color("7EC3D6"))
+	hf.add_child(_cool)
+	_btn_hellfire = _button("HELLFIRE  ◆1", Color("3F72E0"))
+	_btn_hellfire.pressed.connect(_on_hellfire)
+	hf.add_child(_btn_hellfire)
+
+	var tk := VBoxContainer.new()
+	tk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tk.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_child(tk)
+	_btn_tomahawk = _button("TOMAHAWK  ◆4", Color("E8473A"))
+	_btn_tomahawk.pressed.connect(_on_tomahawk)
+	tk.add_child(_btn_tomahawk)
+
+	var nm := VBoxContainer.new()
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nm.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_child(nm)
+	var btn_new := _button("NEW MAP", Color("6E7462"))
+	btn_new.custom_minimum_size = Vector2(150, 76)
+	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
+	nm.add_child(btn_new)
+
+	_build_scope(root)
+	_build_result(root)
+
+	var tokrow := VBoxContainer.new()
+	tokrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tokrow.anchor_left = 0.0
+	tokrow.anchor_right = 1.0
+	tokrow.anchor_top = 1.0
+	tokrow.anchor_bottom = 1.0
+	tokrow.offset_left = margin
+	tokrow.offset_right = -margin
+	tokrow.offset_top = -(margin + 150 + 86)
+	tokrow.offset_bottom = -(margin + 150 + 8)
+	tokrow.alignment = BoxContainer.ALIGNMENT_END
+	root.add_child(tokrow)
+	_tokens = _label(tokrow, "", 30, Color("E8A33A"))
+	_tokens.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_meter = _bar(Vector2(320, 10), Color("E8A33A"))
+	_meter.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tokrow.add_child(_meter)
+
+	Game.score_changed.connect(_on_score)
+	Game.meter_changed.connect(_on_meter)
+	_on_meter(Game.meter, Game.tokens)
+	Game.chain_event.connect(_on_chain)
+
+
+func _process(_dt: float) -> void:
+	_chain_bar.value = Game.chain_fraction()
+	_chain_bar.visible = Game.mult > 1
+
+
+func set_weapon(i: int) -> void:
+	_tint(_btn_hellfire, i == 0)
+	_tint(_btn_tomahawk, i == 1)
+	_tint(_btn_drone, i == 2)
+
+
+func _tint(b: Button, selected: bool) -> void:
+	var a := b.modulate.a
+	b.modulate = Color(1, 1, 1, a) if selected else Color(0.62, 0.62, 0.62, a)
+	b.scale = Vector2.ONE
+	b.pivot_offset = b.size * 0.5
+
+
+func set_drone_pips(n: int, recharge_frac: float) -> void:
+	var s := ""
+	for i in 3:
+		s += ("● " if i < n else "○ ")
+	_pips.text = s.strip_edges()
+	_pip_bar.value = recharge_frac
+	_pip_bar.visible = n < 3
+
+
+func _on_drone() -> void:
+	weapon_selected.emit(2)
+
+
+func set_cooldown(frac: float) -> void:
+	_cool.value = frac
+	_cool.visible = frac > 0.0
+
+
+func set_wreckage(frac: float) -> void:
+	_wreck.text = "WRECKED %d%%" % int(round(frac * 100.0))
+
+
+func set_seed(s: int) -> void:
+	_seed.text = "seed %d" % s
+
+
+func toast(text: String, color := Color("E8C246")) -> void:
+	_toast.text = text
+	_toast.add_theme_color_override("font_color", color)
+	_toast.modulate.a = 1.0
+	_toast.scale = Vector2.ONE
+	if _toast_tw and _toast_tw.is_valid():
+		_toast_tw.kill()
+	_toast_tw = create_tween()
+	_toast_tw.tween_interval(0.7)
+	_toast_tw.tween_property(_toast, "modulate:a", 0.0, 0.5)
+
+
+func _on_hellfire() -> void:
+	weapon_selected.emit(0)
+
+
+func _on_tomahawk() -> void:
+	weapon_selected.emit(1)
+
+
+func _on_score(score: int, mult: int) -> void:
+	_score.text = _fmt(score)
+	_mult.text = "x%d" % mult if mult > 1 else ""
+
+
+func _on_meter(v: float, tokens: int) -> void:
+	_meter.value = v
+	var s := ""
+	for i in Game.MAX_TOKENS:
+		s += ("◆ " if i < tokens else "◇ ")
+	_tokens.text = s.strip_edges()
+	_btn_hellfire.modulate.a = 1.0 if tokens >= Game.HELLFIRE_COST else 0.45
+	_btn_tomahawk.modulate.a = 1.0 if tokens >= Game.TOMAHAWK_COST else 0.45
+
+
+func _on_chain(mult: int) -> void:
+	if mult >= 3:
+		toast("x%d CHAIN" % mult)
+
+
+func _fmt(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	var count := 0
+	for i in range(s.length() - 1, -1, -1):
+		out = s[i] + out
+		count += 1
+		if count % 3 == 0 and i > 0:
+			out = "," + out
+	return out
+
+
+func _label(parent: Node, text: String, size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	l.add_theme_constant_override("outline_size", 8)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _bar(size: Vector2, color: Color) -> ProgressBar:
+	var p := ProgressBar.new()
+	p.custom_minimum_size = size
+	p.max_value = 1.0
+	p.value = 0.0
+	p.show_percentage = false
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0, 0, 0, 0.35)
+	bg.set_corner_radius_all(6)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = color
+	fg.set_corner_radius_all(6)
+	p.add_theme_stylebox_override("background", bg)
+	p.add_theme_stylebox_override("fill", fg)
+	return p
+
+
+func _button(text: String, color: Color) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(200, 76)
+	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_color_override("font_color", Color.WHITE)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(16)
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb)
+	b.add_theme_stylebox_override("focus", sb)
+	var sbp := sb.duplicate() as StyleBoxFlat
+	sbp.bg_color = color.darkened(0.25)
+	b.add_theme_stylebox_override("pressed", sbp)
+	return b
+
+
+func _build_scope(root: Control) -> void:
+	_scope = Control.new()
+	_scope.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope.visible = false
+	root.add_child(_scope)
+
+	var vignette := TextureRect.new()
+	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	var gt := GradientTexture2D.new()
+	gt.width = 256
+	gt.height = 256
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 0.0))
+	g.set_color(1, Color(0, 0, 0, 0.92))
+	g.add_point(0.62, Color(0, 0, 0, 0.0))
+	g.add_point(0.72, Color(0, 0, 0, 0.9))
+	gt.gradient = g
+	vignette.texture = gt
+	_scope.add_child(vignette)
+
+	var cross_h := ColorRect.new()
+	cross_h.color = Color(1, 1, 1, 0.8)
+	cross_h.set_anchors_preset(Control.PRESET_CENTER)
+	cross_h.offset_left = -70
+	cross_h.offset_right = 70
+	cross_h.offset_top = -1
+	cross_h.offset_bottom = 1
+	cross_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope.add_child(cross_h)
+	var cross_v := ColorRect.new()
+	cross_v.color = Color(1, 1, 1, 0.8)
+	cross_v.set_anchors_preset(Control.PRESET_CENTER)
+	cross_v.offset_left = -1
+	cross_v.offset_right = 1
+	cross_v.offset_top = -70
+	cross_v.offset_bottom = 70
+	cross_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope.add_child(cross_v)
+
+	_rounds = _label(_scope, "", 34, Color.WHITE)
+	_rounds.anchor_left = 0.0
+	_rounds.anchor_right = 1.0
+	_rounds.anchor_top = 1.0
+	_rounds.anchor_bottom = 1.0
+	_rounds.offset_top = -300
+	_rounds.offset_bottom = -240
+	_rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var skip := _button("SKIP", Color("6E7462"))
+	skip.custom_minimum_size = Vector2(150, 64)
+	skip.anchor_left = 0.5
+	skip.anchor_right = 0.5
+	skip.anchor_top = 1.0
+	skip.anchor_bottom = 1.0
+	skip.offset_left = -75
+	skip.offset_right = 75
+	skip.offset_top = -230
+	skip.offset_bottom = -166
+	skip.pressed.connect(func() -> void: skip_requested.emit())
+	_scope.add_child(skip)
+
+	var hint := _label(_scope, "TAP TO FIRE", 22, Color(1, 1, 1, 0.8))
+	hint.anchor_left = 0.0
+	hint.anchor_right = 1.0
+	hint.anchor_top = 0.0
+	hint.anchor_bottom = 0.0
+	hint.offset_top = 150
+	hint.offset_bottom = 190
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func show_scope(on: bool) -> void:
+	_scope.visible = on
+
+
+func set_rounds(n: int) -> void:
+	var s := ""
+	for i in 3:
+		s += ("▮ " if i < n else "▯ ")
+	_rounds.text = s.strip_edges()
+
+
+func _build_result(root: Control) -> void:
+	_result = PanelContainer.new()
+	_result.visible = false
+	_result.anchor_left = 0.5
+	_result.anchor_right = 0.5
+	_result.anchor_top = 0.5
+	_result.anchor_bottom = 0.5
+	_result.offset_left = -300
+	_result.offset_right = 300
+	_result.offset_top = -220
+	_result.offset_bottom = 220
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.92)
+	sb.set_corner_radius_all(24)
+	sb.content_margin_left = 32
+	sb.content_margin_right = 32
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	_result.add_theme_stylebox_override("panel", sb)
+	root.add_child(_result)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	_result.add_child(v)
+	_result_title = _label(v, "", 44, Color.WHITE)
+	_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_body = _label(v, "", 28, Color(1, 1, 1, 0.85))
+	_result_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
+	var again := _button("NEXT MAP", Color("3F72E0"))
+	again.pressed.connect(func() -> void: next_map_requested.emit())
+	row.add_child(again)
+	var keep := _button("KEEP WRECKING", Color("6E7462"))
+	keep.custom_minimum_size = Vector2(260, 76)
+	keep.pressed.connect(hide_result)
+	row.add_child(keep)
+
+
+func show_result(success: bool, score: int, wreck: float) -> void:
+	_result_title.text = "TARGET ELIMINATED" if success else "HVT ESCAPED"
+	_result_title.add_theme_color_override("font_color", Color("2FAF8E") if success else Color("E8473A"))
+	_result_body.text = "SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
+	_result.visible = true
+
+
+func hide_result() -> void:
+	_result.visible = false
