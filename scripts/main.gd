@@ -52,6 +52,7 @@ var sniper_active := false
 var sniper_rounds := SNIPER_ROUNDS
 var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
+const HVT_COUNT := 3             # pinned while multi-HVT is being tuned; 0 = random 1–3
 var hvt_killed := 0
 var hvt_escaped := 0
 var _sniper_queue: Array[Hvt] = []
@@ -167,9 +168,9 @@ func _regenerate(new_seed: int) -> void:
 	fire_grid.setup(64, 1.5, rng)  # 96 m: 80 m play area + ramp to the outer plane
 	fire_grid.ignited.connect(_on_tile_ignited)
 
-	# 1–3 targets per map until the mission ladder owns the count.
+	# Targets per map: HVT_COUNT, or a 40/40/20 roll for 1/2/3 when it's 0.
 	var roll := rng.randf()
-	var hvt_count := 1 if roll < 0.4 else (2 if roll < 0.8 else 3)
+	var hvt_count := HVT_COUNT if HVT_COUNT > 0 else (1 if roll < 0.4 else (2 if roll < 0.8 else 3))
 	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, hvt_count)
 	buildings_total = int(stats["buildings"])
 	buildings_down = 0
