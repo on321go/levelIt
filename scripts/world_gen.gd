@@ -19,6 +19,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	world.add_child(cover)
 	stats["cover"] = cover
 	var squad_lots: Array[Vector3] = []
+	var house_lots: Array[Vector3] = []
 
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
@@ -53,6 +54,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		var r := rng.randf()
 		if r < 0.55:
 			_house(world, rng, fg, cover, lot, not station_done, stats)
+			if station_done:
+				house_lots.append(lot)
 			station_done = true
 			if station_done and not stats.has("compound") and stats["buildings"] >= 2:
 				stats["compound"] = lot
@@ -85,6 +88,19 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	for lot in squad_lots:
 		var sq := Squad.create(world, cover, lot, rng.randi_range(4, 6), cpos)
 		stats["soldiers"] = int(stats["soldiers"]) + sq.members.size()
+	# Bases: up to three houses (not the compound) each garrisoned by 10–15 men
+	# who patrol around it. A flag marks the base.
+	var bases := 0
+	for lot in house_lots:
+		if bases >= 3:
+			break
+		if lot == cpos or lot.distance_to(cpos) < CELL * 1.5:
+			continue
+		_flag(world, lot + Vector3(CELL * 0.42, 0, CELL * 0.42))
+		var bsq := Squad.create(world, cover, lot + Vector3(0, 0, CELL * 0.4), rng.randi_range(10, 15), cpos)
+		bsq.base = lot
+		stats["soldiers"] = int(stats["soldiers"]) + bsq.members.size()
+		bases += 1
 	if stats.has("hvt"):
 		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
 		esc.escort_target = stats["hvt"] as Hvt
@@ -304,6 +320,26 @@ static func _fence(world: Node3D, lot: Vector3, yard: float) -> void:
 		for half in [-1.0, 1.0]:
 			_prop(world, Vector3(seg, h, 0.1), lot + Vector3(half * seg * 0.5, h * 0.5, s * yard), Palette.FENCE, 0.6, 0.4)
 			_prop(world, Vector3(0.1, h, seg), lot + Vector3(s * yard, h * 0.5, half * seg * 0.5), Palette.FENCE, 0.6, 0.4)
+
+
+static func _flag(world: Node3D, pos: Vector3) -> void:
+	var pole := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.05
+	cm.bottom_radius = 0.06
+	cm.height = 3.2
+	cm.radial_segments = 6
+	pole.mesh = cm
+	pole.material_override = Palette.mat(Palette.FENCE)
+	pole.position = pos + Vector3(0, 1.6, 0)
+	world.add_child(pole)
+	var flag := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.1, 0.7, 0.04)
+	flag.mesh = bm
+	flag.material_override = Palette.mat(Palette.ARMY)
+	flag.position = pos + Vector3(0.6, 2.8, 0)
+	world.add_child(flag)
 
 
 static func _hedge(world: Node3D, cover: CoverRegistry, lot: Vector3, yard: float) -> void:

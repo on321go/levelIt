@@ -19,6 +19,7 @@ var members: Array[Soldier] = []
 var anchor := Vector3.ZERO
 var compound := Vector3.ZERO
 var escort_target: Hvt = null
+var base := Vector3.INF          # patrol around this (base squads); INF = stay put
 
 var _claims: Dictionary = {}          # Soldier -> CoverRegistry.CoverPoint
 var _blast_times: Array[float] = []
@@ -39,7 +40,7 @@ static func create(world: Node3D, cover: CoverRegistry, at: Vector3, n: int, com
 	world.add_child(s)
 	for i in n:
 		var a := i * TAU / n
-		var sol := Soldier.create(Soldier.Role.INFANTRY, at + Vector3(cos(a), 0, sin(a)) * 2.4)
+		var sol := Soldier.create(Soldier.Role.MILITARY, at + Vector3(cos(a), 0, sin(a)) * 2.4)
 		sol.squad = s
 		world.add_child(sol)
 		s.members.append(sol)
@@ -85,9 +86,16 @@ func _assign() -> void:
 			_claims[m] = p
 			slot = p.pos
 		else:
-			slot = anchor + RING[i % RING.size()] * 1.6
+			slot = anchor + _ring_slot(i)
 		m.assign(slot, anchor)
 		i += 1
+
+
+## Spiral of standing slots for men without cover (big base squads).
+func _ring_slot(i: int) -> Vector3:
+	var a := i * 2.399963  # golden angle: no two men on the same bearing
+	var r := 1.8 + 0.55 * sqrt(float(i))
+	return Vector3(cos(a), 0, sin(a)) * r
 
 
 ## Called by Main.explode for every blast.
@@ -132,6 +140,14 @@ func _scatter(from: Vector3) -> void:
 	_scatter_t = 4.5
 	for m in _alive():
 		m.panic(from)
+
+
+## Base squads walk a loose loop around their building between holds.
+func _patrol() -> void:
+	var a := randf() * TAU
+	anchor = base + Vector3(cos(a), 0, sin(a)) * randf_range(4.5, 7.0)
+	state = State.ADVANCE
+	_assign()
 
 
 func _advance_toward(pos: Vector3) -> void:
@@ -184,6 +200,8 @@ func _process(dt: float) -> void:
 				_hold_t = randf_range(12.0, 25.0)
 				if _now() - _last_blast_t < 30.0 and _last_blast.distance_to(anchor) > 8.0:
 					_advance_toward(_last_blast)
+				elif base != Vector3.INF:
+					_patrol()
 			# Lost cover (chunk blown away) → re-seat on what's left.
 			for m in alive:
 				var p := _claims.get(m) as CoverRegistry.CoverPoint

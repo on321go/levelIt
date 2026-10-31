@@ -6,7 +6,7 @@ extends RigidBody3D
 ## a burning tile. Squad members are told where to stand by their Squad
 ## (FORM → HOLD, crouched at cover) and go back to it after a panic.
 
-enum Role { INFANTRY, ENGINEER }
+enum Role { INFANTRY, ENGINEER, MILITARY }  # INFANTRY = civilians in shirts; MILITARY = squads in green
 enum State { IDLE, WANDER, PANIC, WORK, RAGDOLL, FORM, HOLD }
 
 const WALK := 2.0
@@ -53,7 +53,11 @@ static func create(r: Role, pos: Vector3) -> Soldier:
 	bm.height = 0.72
 	body.mesh = bm
 	body.position.y = -0.08
-	var shirt: Color = Palette.ENGINEER if r == Role.ENGINEER else Palette.SHIRTS[randi() % Palette.SHIRTS.size()]
+	var shirt: Color = Palette.SHIRTS[randi() % Palette.SHIRTS.size()]
+	if r == Role.ENGINEER:
+		shirt = Palette.ENGINEER
+	elif r == Role.MILITARY:
+		shirt = Palette.ARMY
 	body.material_override = Palette.mat(shirt)
 	vis.add_child(body)
 	var legs := MeshInstance3D.new()
@@ -62,7 +66,7 @@ static func create(r: Role, pos: Vector3) -> Soldier:
 	lm.height = 0.4
 	legs.mesh = lm
 	legs.position.y = -0.3
-	legs.material_override = Palette.mat(Palette.PANTS[randi() % Palette.PANTS.size()])
+	legs.material_override = Palette.mat(Palette.ARMY_PANTS if r == Role.MILITARY else Palette.PANTS[randi() % Palette.PANTS.size()])
 	vis.add_child(legs)
 	var head := MeshInstance3D.new()
 	var hm := SphereMesh.new()
@@ -82,6 +86,18 @@ static func create(r: Role, pos: Vector3) -> Soldier:
 		hat.position.y = 0.52
 		hat.material_override = Palette.mat(Palette.ENGINEER)
 		vis.add_child(hat)
+	elif r == Role.MILITARY:
+		var helmet := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.165
+		sm.height = 0.2
+		sm.is_hemisphere = true
+		sm.radial_segments = 10
+		sm.rings = 4
+		helmet.mesh = sm
+		helmet.position.y = 0.42
+		helmet.material_override = Palette.mat(Palette.HELMET)
+		vis.add_child(helmet)
 	s.position = pos + Vector3(0, 0.46, 0)
 	return s
 
@@ -168,7 +184,7 @@ func _physics_process(dt: float) -> void:
 	if _fire_check <= 0.0:
 		_fire_check = 0.5
 		var g := _grid()
-		if g and role == Role.INFANTRY and g.is_burning_at(global_position):
+		if g and role != Role.ENGINEER and g.is_burning_at(global_position):
 			knock(Vector3(randf_range(-3, 3), 9.0, randf_range(-3, 3)))
 			return
 	match state:

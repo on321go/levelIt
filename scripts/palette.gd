@@ -36,6 +36,9 @@ const SHIRTS: Array[Color] = [
 ]
 const PANTS: Array[Color] = [Color("33456A"), Color("3A3330"), Color("8C6E4E"), Color("5E5A55")]
 const ENGINEER := Color("E8C246")
+const ARMY := Color("5E7A3E")        # military uniform
+const ARMY_PANTS := Color("46582F")
+const HELMET := Color("4A5A36")
 const SKIN := Color("D3B4A4")
 const BARREL := Color("C9273A")
 const BARREL_BAND := Color("E8E2D6")
