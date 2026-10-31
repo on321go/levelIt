@@ -31,6 +31,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	stats["cover"] = cover
 	var squad_lots: Array[Vector3] = []
 	var house_lots: Array[Vector3] = []
+	var compound_lots: Array[Vector3] = []   # preferred compounds (Military Base HQ bunkers)
 
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
@@ -91,6 +92,30 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 					squad_lots.append(lot)
 				else:
 					open_lots.append(lot)
+			"military":
+				# Barracks (bases), hangars (AA, fuel), HQ bunkers (the hardened
+				# compounds), watchtowers, depots with AA, gravel yards.
+				if r < 0.26:
+					_structure(world, rng, fg, cover, lot, BARRACKS, not station_done, stats)
+					if station_done:
+						house_lots.append(lot)
+					station_done = true
+				elif r < 0.42:
+					_structure(world, rng, fg, cover, lot, HANGAR, false, stats)
+					world.add_child(AaTurret.create(lot + Vector3(CELL * 0.4, 0, -CELL * 0.4)))
+				elif r < 0.52:
+					_structure(world, rng, fg, cover, lot, HQ, false, stats)
+					compound_lots.append(lot)
+					house_lots.append(lot)
+				elif r < 0.60:
+					_watchtower(world, rng, fg, cover, lot, stats)
+					squad_lots.append(lot)
+				elif r < 0.74 and depots < max_depots:
+					depots += 1
+					_depot(world, rng, fg, cover, lot, stats, true)
+					squad_lots.append(lot)
+				else:
+					open_lots.append(lot)
 			"downtown":
 				# Towers and offices (compound/base candidates), shop rows, parking
 				# structures, a couple of fuel depots, plazas. Verticality is the point.
@@ -131,7 +156,11 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	# Compounds: hvt_count houses at least two cells apart, each with its own
 	# landing zone (nearest unused open lot, not adjacent), kept clear.
 	var lzs: Array[Vector3] = []
+	var candidates: Array[Vector3] = compound_lots.duplicate()
 	for lot in house_lots:
+		if not lot in candidates:
+			candidates.append(lot)
+	for lot in candidates:
 		if compounds.size() >= hvt_count or open_lots.size() <= lzs.size():
 			break
 		var ok := true
@@ -162,6 +191,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		if not lot in lzs:
 			if recipe == "downtown":
 				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.ASPHALT)
+			elif recipe == "military":
+				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.DIRT)
 			elif recipe == "industrial":
 				fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
 				if rng.randf() < 0.4:
@@ -210,6 +241,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var n_pipes: int = mission.get("pipelines", 0)
 	if n_pipes > 0:
 		_pipelines(world, roads, n_pipes, stats)
+	if bool(mission.get("hesco", false)):
+		_hesco(world, cover, roads)
 	for h in hvts:
 		var hp := h.compound.global_position
 		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
@@ -245,6 +278,65 @@ static func _convoy(world: Node3D, cover: CoverRegistry, roads: RoadNet, n: int)
 		tankers.append(v)
 	for v in tankers:
 		v.convoy = tankers
+
+
+## Watchtower: four tall legs and a cabin. A Building, so two legs gone drops it.
+static func _watchtower(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.DIRT)
+	var b := Building.new()
+	b.position = lot
+	b.half_extents = Vector2(1.4, 1.4)
+	world.add_child(b)
+	b.add_to_group("buildings")
+	var h := 5.0
+	for sx in [-1, 1]:
+		for sz in [-1, 1]:
+			var leg := _chunk(b, Chunk.Kind.PILLAR, 0, Vector3(0.3, h, 0.3), Vector3(sx * 1.1, h * 0.5, sz * 1.1), Palette.TRUNK, 2.0, 0.7)
+			leg.rotation = Vector3(-sz * 0.08, 0, sx * 0.08)
+	_chunk(b, Chunk.Kind.SLAB, 0, Vector3(3.0, 0.25, 3.0), Vector3(0, h + 0.12, 0), Palette.TRUNK, 3.0, 1.0)
+	_chunk(b, Chunk.Kind.WALL, 0, Vector3(3.0, 1.0, 0.15), Vector3(0, h + 0.75, 1.42), Palette.SANDBAG, 1.0, 0.6)
+	_chunk(b, Chunk.Kind.WALL, 0, Vector3(3.0, 1.0, 0.15), Vector3(0, h + 0.75, -1.42), Palette.SANDBAG, 1.0, 0.6)
+	_chunk(b, Chunk.Kind.ROOF, 0, Vector3(3.4, 0.2, 3.4), Vector3(0, h + 2.3, 0), Palette.ARMY_PANTS, 2.0, 0.8)
+	stats["buildings"] = int(stats["buildings"]) + 1
+	for k in 4:
+		var a := k * TAU / 4.0 + 0.4
+		var p := lot + Vector3(cos(a), 0.25, sin(a)) * 3.4
+		var bag := _prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false, -a)
+		cover.add(lot + Vector3(cos(a), 0, sin(a)) * 2.6, bag)
+	rng.randf()   # keep the seed stream in step with the other lot builders
+
+
+## HESCO barriers along both edges of every road (gaps at the crossings): the
+## base is walled in, and the walls are cover for whoever stands behind them.
+static func _hesco(world: Node3D, cover: CoverRegistry, roads: RoadNet) -> void:
+	var off := ROAD_W * 0.5 + 0.9
+	var r := roads.reach + 4.0
+	var seg := 2.0
+	var lines: Array[Array] = []
+	for rx in roads.xs:
+		lines.append([true, rx])
+	for rz in roads.zs:
+		lines.append([false, rz])
+	for ln in lines:
+		var x_road: bool = ln[0]
+		var line: float = ln[1]
+		for side: float in [-1.0, 1.0]:
+			var t := -r
+			while t < r:
+				var p := Vector3(line + side * off, 0.45, t + seg * 0.5) if x_road else Vector3(t + seg * 0.5, 0.45, line + side * off)
+				# Leave the crossings open.
+				var at_cross := false
+				var others: Array[float] = roads.zs if x_road else roads.xs
+				for o in others:
+					if absf((t + seg * 0.5) - o) < ROAD_W * 0.5 + 1.2:
+						at_cross = true
+				t += seg
+				if at_cross:
+					continue
+				var box := _prop(world, Vector3(0.9, 0.9, seg * 0.96) if x_road else Vector3(seg * 0.96, 0.9, 0.9), p, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
+				var inward := Vector3(side, 0, 0) if x_road else Vector3(0, 0, side)
+				cover.add(p + inward * 0.9 + Vector3(0, -0.45, 0), box)
 
 
 ## Fuel pipelines along road edges (never the convoy's road), end to end.
@@ -458,6 +550,24 @@ const SHOPS := {
 	"walls": [Color("C9503F"), Color("E8A33A"), Color("3F6E91"), Color("6E8A4E"), Color("F4F1EA")],
 	"roofs": [Color("5E5A55"), Color("56656D")],
 }
+const BARRACKS := {
+	"w": Vector2(8.0, 8.8), "d": Vector2(3.6, 4.2), "floors": Vector2i(1, 1), "floor_h": 2.6,
+	"roof": "prism", "windows": true, "chimney": "", "hp": 1.1,
+	"pillar": 0.45, "wall_t": 0.3, "yard": "gravel", "civ": Vector2i(0, 0), "barrels": 0.15,
+	"walls": [Color("8C8A6E"), Color("A9A58F"), Color("7E7D63")], "roofs": [Color("5E6A4E"), Color("6E7462")],
+}
+const HANGAR := {
+	"w": Vector2(8.4, 9.0), "d": Vector2(5.8, 6.4), "floors": Vector2i(1, 1), "floor_h": 4.2,
+	"roof": "prism", "windows": "high", "chimney": "", "hp": 1.2,
+	"pillar": 0.6, "wall_t": 0.3, "yard": "gravel", "civ": Vector2i(0, 1), "barrels": 0.5,
+	"walls": [Color("7F7D76"), Color("8E8C84"), Color("6E7462")], "roofs": [Color("5E5A55"), Color("56656D")],
+}
+const HQ := {
+	"w": Vector2(6.6, 7.2), "d": Vector2(5.4, 6.0), "floors": Vector2i(1, 1), "floor_h": 2.4,
+	"roof": "slab", "windows": false, "chimney": "", "hp": 2.8,
+	"pillar": 1.0, "wall_t": 0.7, "yard": "gravel", "civ": Vector2i(0, 0), "barrels": 0.0,
+	"walls": [Color("7F7D76"), Color("6E6C66")], "roofs": [Color("6A6862")],
+}
 const BUNKER := {
 	"w": Vector2(5.6, 6.4), "d": Vector2(4.6, 5.2), "floors2": 0.0, "floor_h": 2.2,
 	"roof": "slab", "windows": false, "chimney": "", "hp": 2.6,
@@ -504,6 +614,8 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.SIDEWALK)
 	elif String(spec["yard"]) == "asphalt":
 		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.ASPHALT)
+	elif String(spec["yard"]) == "gravel":
+		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.DIRT)
 	var b := Building.new()
 	b.position = lot
 	b.half_extents = Vector2(w, d) * 0.5
@@ -589,6 +701,12 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 				var sx := -1.0 if rng.randf() < 0.5 else 1.0
 				var sz := -1.0 if rng.randf() < 0.5 else 1.0
 				_tree(world, rng, fg, lot + Vector3(sx * (yard - 0.9), 0, sz * (yard - 0.9)))
+		"gravel":
+			# Sandbag line on the road side: the garrison's firing position.
+			for k in rng.randi_range(2, 4):
+				var p := lot + Vector3(-2.4 + k * 1.4, 0.25, yard - 0.9)
+				var bag := _prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false)
+				cover.add(p + Vector3(0, -0.25, -0.8), bag)
 		"asphalt":
 			# Street trees in planters at the road-side corners; planters are cover.
 			for sx: float in [-1.0, 1.0]:
@@ -888,7 +1006,7 @@ static func _grove(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 		_tree(world, rng, fg, lot + Vector3(rng.randf_range(-4.0, 4.0), 0, rng.randf_range(-4.0, 4.0)))
 
 
-static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
+static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary, always_aa := false) -> void:
 	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
 	var n := rng.randi_range(4, 6)
 	for i in n:
@@ -903,7 +1021,7 @@ static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cove
 		var bag := _prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false, -a)
 		# Cover on the inside of the sandbag ring; the squad lives here.
 		cover.add(lot + Vector3(cos(a), 0, sin(a)) * 2.4, bag)
-	if rng.randf() < 0.6:
+	if always_aa or rng.randf() < 0.6:
 		var ang := rng.randf() * TAU
 		world.add_child(AaTurret.create(lot + Vector3(cos(ang), 0, sin(ang)) * 4.6))
 

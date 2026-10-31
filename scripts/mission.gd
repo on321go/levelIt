@@ -18,6 +18,11 @@ const TIERS: Array[Dictionary] = [
 		"name": "DOWNTOWN", "recipe": "downtown",
 		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
 	},
+	{
+		"name": "MILITARY BASE", "recipe": "military",
+		"hvt_count": 3, "bases": 4, "depots": 3, "gunship": true, "apc": true,
+		"hesco": true, "tank": true,
+	},
 ]
 
 
