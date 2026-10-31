@@ -22,6 +22,7 @@ var play_half := 42.0         # flat-ish play area; beyond it the ground ramps d
 
 var heights := PackedFloat32Array()
 var base := PackedFloat32Array()   # height before any crater, for depth caps
+var locked := PackedByteArray()    # 1 = flattened (lot/road): craters may dig here but never raise a rim
 var _qcol := PackedColorArray()
 var _verts := PackedVector3Array()
 var _norms := PackedVector3Array()
@@ -44,6 +45,8 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
 	origin = Vector3(-qn * q * 0.5, 0.0, -qn * q * 0.5)
 	heights.resize(nv * nv)
 	base.resize(nv * nv)
+	locked.resize(nv * nv)
+	locked.fill(0)
 	_qcol.resize(qn * qn)
 	_qcol.fill(Palette.GRASS)
 
@@ -263,7 +266,8 @@ func paint_rect(center: Vector3, half: Vector2, c: Color) -> void:
 			_dirty[qi] = true
 
 
-## Set every height sample within the rect to `h` (lots, roads, the LZ).
+## Set every height sample within the rect to `h` (lots, roads, the LZ) and
+## lock it so craters there stay rimless.
 func flatten_rect(center: Vector3, half: Vector2, h: float = 0.0) -> void:
 	var hx0 := clampi(int(ceil((center.x - half.x - origin.x) / q)), 0, nv - 1)
 	var hx1 := clampi(int(floor((center.x + half.x - origin.x) / q)), 0, nv - 1)
@@ -274,6 +278,7 @@ func flatten_rect(center: Vector3, half: Vector2, h: float = 0.0) -> void:
 			var i := hz * nv + hx
 			heights[i] = h
 			base[i] = h
+			locked[i] = 1
 			_mark_vertex(hx, hz)
 	_shape_dirty = true
 
@@ -300,13 +305,15 @@ func crater(pos: Vector3, r: float, depth: float, rim_h: float) -> void:
 				var s := 1.0 - d * d
 				bowl = depth * s * s
 			var rim := 0.0
-			if rim_h > 0.0 and d > 0.6:
+			# No rim on flattened ground: a raised rim under a frozen chunk wedges it
+			# in the heightfield when it's released, and the building never falls.
+			if rim_h > 0.0 and d > 0.6 and locked[i] == 0:
 				var e := (d - 1.0) / 0.2
 				rim = rim_h * exp(-e * e)
 			var h := heights[i] - bowl + rim
 			# Never undo an earlier, bigger crater; cap how deep repeat hits go.
 			var lo := minf(heights[i], base[i] - depth * 1.6)
-			var hi := maxf(heights[i], base[i] + rim_h * 1.4)
+			var hi := maxf(heights[i], base[i] + (0.0 if locked[i] == 1 else rim_h * 1.4))
 			heights[i] = maxf(clampf(h, lo, hi), FLOOR)
 			_mark_vertex(hx, hz)
 	_shape_dirty = true

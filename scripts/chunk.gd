@@ -42,10 +42,15 @@ func release(impulse: Vector3 = Vector3.ZERO) -> void:
 		return
 	released = true
 	freeze = false
-	sleeping = false
+	# Set velocities directly: an impulse applied in the unfreeze frame can be
+	# swallowed by Jolt (same issue as Soldier.knock), and a swallowed impulse
+	# also leaves the body unactivated, i.e. a whole collapse that never moves.
 	if impulse != Vector3.ZERO:
-		apply_central_impulse(impulse)
-		apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * impulse.length() * 0.15)
+		linear_velocity = impulse / maxf(mass, 0.1)
+		angular_velocity = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * impulse.length() * 0.15 / maxf(mass, 0.1)
+	else:
+		linear_velocity = Vector3(0, -0.5, 0)
+	sleeping = false
 	Game.register_debris(self)
 	get_tree().create_timer(9.0 + randf() * 4.0).timeout.connect(_fade_out)
 
