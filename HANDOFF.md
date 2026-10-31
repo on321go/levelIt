@@ -142,6 +142,7 @@ scripts/
 - Editor: F5. Mouse emulates touch; wheel zooms.
 - Device: Project → Export → iOS → Export Project → `~/blowitup-ios/blowitup.ipa` → open `blowitup.xcodeproj` → Run. Free Apple ID builds expire in 7 days.
 - Git: `main`, commits authored as Joey. No remote yet.
+- **Headless check from the agent shell** (Linux arm64 VM; `tools/godot` is the 4.7.2 Linux build, git-ignored — re-download from the Godot GitHub release if missing): `./tools/godot --headless --path . --quit-after 3 2>&1 | grep -i error`. Silent = every script parses and the map generates. Run it before saying "F5". (`--check-only --script` on one file gives false positives on autoloads.)
 
 ## 8. Session log
 
