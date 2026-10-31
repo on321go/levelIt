@@ -79,12 +79,13 @@ func build() -> void:
 	for qi in count:
 		var v := qi * 4
 		var ii := qi * 6
+		# Godot front faces wind clockwise (seen from above here: a, d, c / a, b, d).
 		_idx[ii] = v
-		_idx[ii + 1] = v + 2
-		_idx[ii + 2] = v + 3
+		_idx[ii + 1] = v + 3
+		_idx[ii + 2] = v + 2
 		_idx[ii + 3] = v
-		_idx[ii + 4] = v + 3
-		_idx[ii + 5] = v + 1
+		_idx[ii + 4] = v + 1
+		_idx[ii + 5] = v + 3
 		_write_quad(qi)
 
 	_mesh = ArrayMesh.new()
