@@ -22,6 +22,9 @@ var _tokens: Label
 var _cool: ProgressBar
 var _btn_hellfire: Button
 var _btn_tomahawk: Button
+var _btn_howitzer: Button
+var _btn_gunrun: Button
+var _btn_thermite: Button
 var _btn_drone: Button
 var _btn_recon: Button
 var _btn_scope: Button
@@ -41,8 +44,7 @@ var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
 
 const BTN_H := 104.0
-const BTN_W := 270.0
-const BTN_W_SMALL := 200.0
+const BTN_W := 260.0
 
 
 func _ready() -> void:
@@ -143,7 +145,9 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.modulate.a = 0.0
 
-	var bottom := HBoxContainer.new()
+	# Weapon bar: ordnance (paid) over support (pips), four across.
+	var bar_h := BTN_H * 2.0 + 12.0 + 12.0 + 6.0 + 30.0 + 6.0   # two rows + cool bar + pip strip
+	var bottom := VBoxContainer.new()
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.anchor_top = 1.0
 	bottom.anchor_bottom = 1.0
@@ -151,52 +155,61 @@ func _ready() -> void:
 	bottom.anchor_right = 1.0
 	bottom.offset_left = margin
 	bottom.offset_right = -margin
-	bottom.offset_top = -(mb + BTN_H * 2.0 + 12.0)
+	bottom.offset_top = -(mb + bar_h)
 	bottom.offset_bottom = -mb
-	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
-	bottom.add_theme_constant_override("separation", 12)
+	bottom.alignment = BoxContainer.ALIGNMENT_END
+	bottom.add_theme_constant_override("separation", 6)
 	root.add_child(bottom)
 
-	var dr := VBoxContainer.new()
-	dr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dr.alignment = BoxContainer.ALIGNMENT_END
-	bottom.add_child(dr)
-	_pips = _label(dr, "● ● ●", 22, Color("7EC3D6"))
-	_pips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pip_bar = _bar(Vector2(BTN_W, 10), Color("7EC3D6"))
-	dr.add_child(_pip_bar)
+	_cool = _bar(Vector2(BTN_W * 4.0 + 36.0, 12), Color("7EC3D6"))
+	_cool.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	bottom.add_child(_cool)
+
+	var ord := HBoxContainer.new()
+	ord.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ord.alignment = BoxContainer.ALIGNMENT_CENTER
+	ord.add_theme_constant_override("separation", 12)
+	bottom.add_child(ord)
+	_btn_hellfire = _button("HELLFIRE ◆1", Color("3F72E0"))
+	_btn_hellfire.pressed.connect(_on_hellfire)
+	ord.add_child(_btn_hellfire)
+	_btn_howitzer = _button("HOWITZER ◆2", Color("6A5ACD"))
+	_btn_howitzer.pressed.connect(func() -> void: weapon_selected.emit(4))
+	ord.add_child(_btn_howitzer)
+	_btn_gunrun = _button("GUN RUN ◆3", Color("B8742F"))
+	_btn_gunrun.pressed.connect(func() -> void: weapon_selected.emit(5))
+	ord.add_child(_btn_gunrun)
+	_btn_tomahawk = _button("TOMAHAWK ◆4", Color("E8473A"))
+	_btn_tomahawk.pressed.connect(_on_tomahawk)
+	ord.add_child(_btn_tomahawk)
+
+	var pr := HBoxContainer.new()
+	pr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pr.alignment = BoxContainer.ALIGNMENT_CENTER
+	pr.add_theme_constant_override("separation", 10)
+	bottom.add_child(pr)
+	_pips = _label(pr, "● ● ●", 22, Color("7EC3D6"))
+	_pip_bar = _bar(Vector2(200, 10), Color("7EC3D6"))
+	_pip_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pr.add_child(_pip_bar)
+
+	var sup := HBoxContainer.new()
+	sup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sup.alignment = BoxContainer.ALIGNMENT_CENTER
+	sup.add_theme_constant_override("separation", 12)
+	bottom.add_child(sup)
 	_btn_drone = _button("DRONE", Color("3F6E91"))
 	_btn_drone.pressed.connect(_on_drone)
-	dr.add_child(_btn_drone)
-
-	var hf := VBoxContainer.new()
-	hf.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hf.alignment = BoxContainer.ALIGNMENT_END
-	bottom.add_child(hf)
-	_cool = _bar(Vector2(BTN_W, 12), Color("7EC3D6"))
-	hf.add_child(_cool)
-	_btn_hellfire = _button("HELLFIRE  ◆1", Color("3F72E0"))
-	_btn_hellfire.pressed.connect(_on_hellfire)
-	hf.add_child(_btn_hellfire)
-
-	var tk := VBoxContainer.new()
-	tk.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tk.alignment = BoxContainer.ALIGNMENT_END
-	bottom.add_child(tk)
-	_btn_tomahawk = _button("TOMAHAWK  ◆4", Color("E8473A"))
-	_btn_tomahawk.pressed.connect(_on_tomahawk)
-	tk.add_child(_btn_tomahawk)
-
-	var nm := VBoxContainer.new()
-	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	nm.alignment = BoxContainer.ALIGNMENT_END
-	bottom.add_child(nm)
-	_btn_recon = _button("RECON", Color("5FA8B8"), BTN_W_SMALL)
+	sup.add_child(_btn_drone)
+	_btn_thermite = _button("THERMITE", Color("C9602A"))
+	_btn_thermite.pressed.connect(func() -> void: weapon_selected.emit(6))
+	sup.add_child(_btn_thermite)
+	_btn_recon = _button("RECON", Color("5FA8B8"))
 	_btn_recon.pressed.connect(func() -> void: weapon_selected.emit(3))
-	nm.add_child(_btn_recon)
-	_btn_scope = _button("SCOPE  ◆1", Color("7A5FB8"), BTN_W_SMALL)
+	sup.add_child(_btn_recon)
+	_btn_scope = _button("SCOPE ◆1", Color("7A5FB8"))
 	_btn_scope.pressed.connect(func() -> void: scope_requested.emit())
-	nm.add_child(_btn_scope)
+	sup.add_child(_btn_scope)
 
 	_line = Line2D.new()
 	_line.width = 7.0
@@ -222,8 +235,8 @@ func _ready() -> void:
 	tokrow.anchor_bottom = 1.0
 	tokrow.offset_left = margin
 	tokrow.offset_right = -margin
-	tokrow.offset_top = -(mb + BTN_H * 2.0 + 12.0 + 96.0)
-	tokrow.offset_bottom = -(mb + BTN_H * 2.0 + 12.0 + 8.0)
+	tokrow.offset_top = -(mb + bar_h + 96.0)
+	tokrow.offset_bottom = -(mb + bar_h + 8.0)
 	tokrow.alignment = BoxContainer.ALIGNMENT_END
 	root.add_child(tokrow)
 	_tokens = _label(tokrow, "", 30, Color("E8A33A"))
@@ -248,6 +261,9 @@ func set_weapon(i: int) -> void:
 	_tint(_btn_tomahawk, i == 1)
 	_tint(_btn_drone, i == 2)
 	_tint(_btn_recon, i == 3)
+	_tint(_btn_howitzer, i == 4)
+	_tint(_btn_gunrun, i == 5)
+	_tint(_btn_thermite, i == 6)
 
 
 func _tint(b: Button, selected: bool) -> void:
@@ -327,6 +343,8 @@ func _on_meter(v: float, tokens: int) -> void:
 	_tokens.text = s.strip_edges()
 	_btn_hellfire.modulate.a = 1.0 if tokens >= Game.HELLFIRE_COST else 0.45
 	_btn_tomahawk.modulate.a = 1.0 if tokens >= Game.TOMAHAWK_COST else 0.45
+	_btn_howitzer.modulate.a = 1.0 if tokens >= Game.HOWITZER_COST else 0.45
+	_btn_gunrun.modulate.a = 1.0 if tokens >= Game.GUNRUN_COST else 0.45
 	_btn_scope.modulate.a = 1.0 if tokens >= 1 else 0.45
 
 
@@ -381,7 +399,7 @@ func _button(text: String, color: Color, w := BTN_W, h := BTN_H) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(w, h)
-	b.add_theme_font_size_override("font_size", 30)
+	b.add_theme_font_size_override("font_size", 28)
 	b.add_theme_color_override("font_color", Color.WHITE)
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
@@ -503,7 +521,6 @@ func show_scope(on: bool) -> void:
 		_cross.position = get_viewport().get_visible_rect().size * 0.5
 
 
-## Move the reticle (canvas coordinates). Main drives this from the finger.
 ## Gun run drag: press → current finger, amber when long enough, grey when not.
 func set_strike_line(a: Vector2, b: Vector2, ok: bool) -> void:
 	var c := Color("E8A33A") if ok else Color(0.7, 0.7, 0.7, 0.7)
@@ -522,6 +539,7 @@ func clear_strike_line() -> void:
 	_line_cap.visible = false
 
 
+## Move the reticle (canvas coordinates). Main drives this from the finger.
 func set_crosshair(pos: Vector2) -> void:
 	_cross.position = pos
 
