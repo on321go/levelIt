@@ -6,6 +6,7 @@ signal weapon_selected(index: int)
 signal new_map_requested
 signal skip_requested
 signal next_map_requested
+signal tier_cycle_requested
 
 var _score: Label
 var _mult: Label
@@ -13,7 +14,7 @@ var _chain_bar: ProgressBar
 var _wreck: Label
 var _hvts: Label
 var _btn_next: Button
-var _seed: Label
+var _seed: Button
 var _meter: ProgressBar
 var _tokens: Label
 var _cool: ProgressBar
@@ -69,8 +70,18 @@ func _ready() -> void:
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hvts = _label(tr, "", 26, Color("E8473A"))
 	_hvts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_seed = _label(tr, "", 20, Color(1, 1, 1, 0.7))
-	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	# Tier label doubles as a dev picker: tap to cycle tiers without winning.
+	_seed = Button.new()
+	_seed.flat = true
+	_seed.focus_mode = Control.FOCUS_NONE
+	_seed.custom_minimum_size = Vector2(0, 44)
+	_seed.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_seed.add_theme_font_size_override("font_size", 20)
+	_seed.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	_seed.add_theme_color_override("font_hover_color", Color(1, 1, 1, 0.9))
+	_seed.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
+	_seed.pressed.connect(func() -> void: tier_cycle_requested.emit())
+	tr.add_child(_seed)
 
 	_toast = _label(root, "", 44, Color("E8C246"))
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -214,7 +225,7 @@ func set_hvts(killed: int, escaped: int, total: int) -> void:
 
 
 func set_seed(s: int, mission := "", tier := 1) -> void:
-	_seed.text = ("%s %d · seed %d" % [mission, tier, s]) if mission != "" else "seed %d" % s
+	_seed.text = ("%s %d · seed %d  ▸" % [mission, tier, s]) if mission != "" else "seed %d" % s
 
 
 func toast(text: String, color := Color("E8C246")) -> void:

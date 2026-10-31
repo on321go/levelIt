@@ -84,6 +84,9 @@ func _ready() -> void:
 	hud.skip_requested.connect(skip_sniper)
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
+	hud.tier_cycle_requested.connect(func() -> void:
+		tier = (tier + 1) % Mission.count()
+		_regenerate(randi()))
 	hud.set_weapon(weapon)
 	_regenerate(randi())
 
