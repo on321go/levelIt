@@ -2,7 +2,7 @@
 
 > Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs, now in the repo) plus this file; source of truth for behaviour is the code.
 
-**Last updated:** 2026-10-30 · **Project:** `~/blowitup` · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
+**Last updated:** 2026-10-31 · **Project:** `~/blowitup` · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
 
 ---
 
@@ -19,7 +19,8 @@ Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below ar
 | Camera / input | ✅ | Ortho 30°/45°, default size 90, pinch/wheel 14–160. Pan direction fixed (finger-follows). Trackpad magnify gesture unreliable in editor — low priority. |
 | World gen | ✅ | 80 m, 10 m lots on road grid. House / grove / depot / meadow. One fire station (red roof, 4 engineers). One compound (white roof) + reserved open-lot LZ. |
 | Buildings | ✅ | Pre-fractured: 4 pillars + 4 walls + slab per floor, prism roof, chimney. Frozen `RigidBody3D` chunks; lose half ground pillars (or all but one wall) → full release. |
-| Fire | ✅ | Tile CA (54×54 @ 1.5 m) with wind. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
+| Terrain | 🧪 | `terrain.gd`: vertex-coloured heightmap `ArrayMesh` (0.75 m quads, flat facets) + `HeightMapShape3D`, 96 m (64 tiles). Craters by blast radius: drone scuff ≈0.2 m, Hellfire ≈0.55 m, Tomahawk ≈1.45 m with rim; repeat hits deepen to 1.6×. Dips-only undulation (≤0.16 m); lots/roads/LZ flattened; ground ramps to the −2.05 m outer plane past 42 m. Roads are terrain paint. **Not yet run — built blind this session; first F5 should check: ground collides (else everything drops 2 m), winding/normals, crater look.** |
+| Fire | ✅ | Tile CA (64×64 @ 1.5 m) with wind; colours painted onto the terrain. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
 | Soldiers | ✅ | Infantry wander/panic/ragdoll; engineers chase & extinguish fires. Slim/avg/big body types, vibrant shirts. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). |
 | Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
 | Strikes | ✅ | Hellfire r 3.5 (1 token), Tomahawk r 7 (4 tokens). Tokens: 6 max, start 1, 1 per 1 200 pts, +1 per barrel. |
@@ -27,7 +28,7 @@ Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below ar
 | HVT / sniper | ✅ | Compound damage → evacuate → heli called in (~5 s) → board → escape. Exposed → 25% time, scope cam with look-lag, 3 rounds, 0.75 m assist, 12 s window. Heli is shootable → HVT stranded. HVT blast-immune while sheltered (flushes instead). |
 | Mission end | ✅ | TARGET ELIMINATED / HVT ESCAPED panel, score, wrecked %. NEXT MAP / KEEP WRECKING. |
 | Audio | ✅ | 14 procedurally synthesised sounds in `sfx.gd`; no assets. |
-| Feedback | ✅ | Floating `+N` Label3D pop-ups for ≥100-pt events, chain toasts, camera shake, perf readout top-right. Blast FX = soft-sprite fireball + lingering turbulent smoke column (placeholder scorch disc until Terrain v2). |
+| Feedback | ✅ | Floating `+N` Label3D pop-ups for ≥100-pt events, chain toasts, camera shake, perf readout top-right. Blast FX = soft-sprite fireball + lingering turbulent smoke column; the lasting ground mark is the terrain crater. |
 | Export | ✅ | `export_presets.cfg` iOS preset (team QDDDA27M89, `com.josemv3.blowitup`). Export to `~/blowitup-ios/blowitup.ipa` → open `.xcodeproj` → Run. ETC2/ASTC import is on. |
 
 ## 3. Architecture (read this before touching code)
@@ -43,7 +44,8 @@ scripts/
   world_gen.gd    seeded suburb; _house/_grove/_depot/_tree/_fence/_hedge/_place_hvt
   building.gd     Jenga rule, damaged/collapsed signals, half_extents
   chunk.gd        frozen rigid piece: damage/shatter/ignite/burn-through/fade
-  fire_grid.gd    ground tiles as MultiMesh + cellular automaton
+  fire_grid.gd    ground tile cellular automaton; owns Terrain, paints it; crater(pos, r)
+  terrain.gd      heightmap mesh + collider: set_tile_color/paint_rect/flatten_rect/crater/height_at
   fire_pool.gd    capped flame particles (pool for tiles, factory for attached)
   soldier.gd      infantry/engineer FSM; create() builds the figure
   barrel.gd       fused fuel barrel → Main.explode via signal
@@ -57,7 +59,7 @@ scripts/
 
 **Key flows**
 - Tap → `Main._fire_at` → weapon branch → `_missile` tween → `_impact` → `explode(pos, r, power)`.
-- `explode` does one `intersect_shape` sphere, then dispatches by type: Chunk damage/impulse, Soldier knock, Hvt (flush or kill), Heli/AA damage, Barrel hit. Then panic ring and `fire_grid.ignite`.
+- `explode` first calls `fire_grid.crater(pos, radius)` (terrain dig + dirt paint + fuel halved), then does one `intersect_shape` sphere, then dispatches by type: Chunk damage/impulse, Soldier knock, Hvt (flush or kill), Heli/AA damage, Barrel hit. Then panic ring and `fire_grid.ignite`.
 - Anything that scores calls `Game.add(points, big, pos)`. `big=true` is the only thing that bumps the chain.
 - Objects find the fire grid via group `"fire_grid"`; Main finds things via groups `buildings`, `barrels`, `soldiers`, `drones`, `aa`, `hvt`, `heli`.
 - New map = `Main._regenerate(seed)`: frees `world`, `Game.reset()`, rebuilds, reconnects signals.
@@ -66,6 +68,7 @@ scripts/
 - GDScript strict inference is on: type anything coming out of an untyped Array/Dictionary (`var x: float = ...`).
 - Never `queue_free` the world; `free()` it so group lookups in the same frame see the new one.
 - Timers that must ignore slow-mo: `create_timer(t, true, false, true)`.
+- Terrain edits (fire colours, craters, flattening) mark quads dirty; `Terrain._process` rewrites only those quads but re-uploads the whole surface (65k verts) once per frame, and swaps the collider's `map_data` (padded to an even sample count for Jolt). Anything placed at y=0 inside a lot is fine because lots are flattened; things placed in groves/meadows should sample `fg.height_at`.
 - Mobile caps: `Game.DEBRIS_CAP` 170 bodies, `FirePool` 48 tile flames + 60 attached, pop-ups 24.
 
 ## 4. Decisions log (why things are the way they are)
@@ -80,12 +83,18 @@ scripts/
 - **HVT sheltered = blast-proof** so the designed path (flush → snipe) isn't skipped by bombing the house.
 - **Portrait** confirmed on device. Narrow but fine.
 - **Smoke was blocky by omission, not style.** Now soft procedural sprites; still no texture files.
+- **Terrain undulation is dips-only inside the play area** (never above 0) so everything that is placed at y=0 stays grounded without per-object height sampling; lots and roads are flattened outright. Rolling bumps live only in the fringe outside 40 m.
+- **Roads are terrain paint, not geometry**, so strikes crater them. Dashes are still a floating MultiMesh (cosmetic).
+- **Crater fuel is halved, not cleared**, so a blast still seeds fire the way it did before.
 - **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
 
 ## 5. Known issues / tech debt
 
 - Draw calls: every chunk is its own `MeshInstance3D`. Fine so far; if device fps dips, build one vertex-coloured `ArrayMesh` per building and swap to per-chunk meshes only on release.
-- Scorch discs stack and z-fight after many strikes in one spot (cosmetic).
+- Terrain re-upload is a full-surface `add_surface_from_arrays` per dirty frame. During a big fire that's a few uploads/second; if the device readout dips, switch to `RenderingServer.mesh_surface_update_vertex_region` / `_attribute_region` on the dirty quad ranges.
+- `CollisionShape3D` on the height map is non-uniformly scaled (q, 1, q). Jolt's HeightFieldShape supports it; the editor may show a config warning. If collision misbehaves, scale uniformly and divide `map_data` by q instead.
+- Road dashes and the helipad are flat meshes at y≈0.03; a crater under them leaves them floating (cosmetic).
+- Frozen chunks over a fresh crater float until the blast that dug it releases them (it almost always does).
 - Trackpad `InputEventMagnifyGesture` not firing in editor runs. Wheel works. Unimportant on device.
 - Fence/hedge props sometimes clip the LZ edge or a road corner.
 - Engineers extinguish from any direction including through walls (no LOS).
@@ -93,7 +102,7 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Terrain v2 (craters)** — replace flat MultiMesh tiles with a vertex-coloured heightmap `ArrayMesh` + `HeightMapShape3D`. Craters = lower vertices in radius, depth by intensity (drone scuff → Hellfire ~0.6 m → Tomahawk ~1.5 m with raised rim), re-upload. Debris/ragdolls roll in. Fire colours move to vertex colours. Gentle base undulation like Meadowvale. Replaces the scorch disc.
+1. **Terrain v2 shakedown** — run it (editor, then device). Verify: ground collision, winding (if the ground is dark/culled flip the two triangles in `Terrain.build`), crater depth/rim feel per weapon (`FireGrid.crater` has the mapping: `depth = 0.26·r − 0.38`, crater `r = 0.72·blast r`), fringe ramp look, perf readout. Then flip the Terrain row to ✅.
 2. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges, craters. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
 3. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
 4. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
@@ -113,6 +122,7 @@ scripts/
 
 ## 8. Session log
 
+- **2026-10-31** — Terrain v2 built: `terrain.gd` heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Built without a Godot run (no editor reachable from the session) — see Next #1.
 - **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.
 - **2026-10-30 (late)** — Smoke pass (soft sprites, fireball + column). Squads, Terrain v2/craters added to plan after on-device feedback.
 - **2026-10-30** — From empty project to playable on-device vertical slice: world gen, Jenga, fire, soldiers, drones, strikes, AA, HVT/sniper/heli, tokens, SFX, pop-ups, result panel, iOS export. Pan direction fixed. This doc created.
