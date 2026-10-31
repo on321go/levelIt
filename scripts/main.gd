@@ -95,7 +95,11 @@ func _setup_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 260.0
 	sun.light_energy = 1.2
-	sun.rotation_degrees = Vector3(-52.0, 35.0, 0.0)
+	# Hard, solid shadows (Meadowvale look): no PCF softening, no blur, so the
+	# faceted terrain doesn't read as wavy while the sun moves.
+	sun.shadow_blur = 0.0
+	sun.shadow_bias = 0.06
+	sun.shadow_normal_bias = 1.5
 	add_child(sun)
 
 
@@ -215,9 +219,7 @@ func _update_sun() -> void:
 	var day := 0.5 - 0.5 * cos(time_of_day * TAU)
 	var elev := lerpf(-12.0, 62.0, day)
 	var lit := clampf(elev / 20.0, 0.0, 1.0)
-	# Sun direction is fixed: a moving light makes the ortho shadow map re-grid
-	# every frame and the faceted terrain shimmers. Time of day only drives
-	# colour, energy and sky.
+	sun.rotation_degrees = Vector3(-maxf(elev, 1.0), lerpf(-60.0, 240.0, time_of_day), 0)
 	sun.light_energy = lerpf(0.0, 1.3, lit)
 	sun.shadow_enabled = elev > 3.0
 	sun.light_color = Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.98, 0.93), clampf((elev - 10.0) / 40.0, 0.0, 1.0))
@@ -418,7 +420,7 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 		var fall := clampf(1.0 - bp.distance_to(pos) / radius, 0.0, 1.0)
 		if b is Chunk:
 			var c := b as Chunk
-			if fall > 0.55 and randf() < 0.22:
+			if fall > 0.55 and randf() < 0.14:
 				c.ignite()
 			if c.released:
 				var dir := bp - pos

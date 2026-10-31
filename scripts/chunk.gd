@@ -94,7 +94,7 @@ func _physics_process(dt: float) -> void:
 		_burn_t -= dt
 		_spread_t -= dt
 		if _spread_t <= 0.0:
-			_spread_t = 2.5
+			_spread_t = 3.2
 			_spread_fire()
 		if _burn_t <= 0.0:
 			_burn_through()
@@ -102,7 +102,7 @@ func _physics_process(dt: float) -> void:
 		if released and not _landed_fire and linear_velocity.length() < 0.6:
 			_landed_fire = true
 			var g := _grid()
-			if g and randf() < 0.5:
+			if g and randf() < 0.3:
 				g.ignite(global_position, 0.8)
 	elif not released and floor_idx == 0 and flammable:
 		_check_t -= dt
@@ -118,7 +118,7 @@ func _spread_fire() -> void:
 		for c in building.chunks:
 			if c != self and is_instance_valid(c) and not c.burning \
 					and c.global_position.distance_to(global_position) < 2.6:
-				if randf() < 0.3:
+				if randf() < 0.18:
 					c.ignite()
 					break
 	var g := _grid()
