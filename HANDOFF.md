@@ -19,7 +19,7 @@ Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below ar
 | Camera / input | ✅ | Ortho 30°/45°, default size 90, pinch/wheel 14–160. Pan direction fixed (finger-follows). Trackpad magnify gesture unreliable in editor — low priority. |
 | World gen | ✅ | 80 m, 10 m lots on road grid. House / grove / depot / meadow. One fire station (red roof, 4 engineers). One compound (white roof) + reserved open-lot LZ. |
 | Buildings | ✅ | Pre-fractured: 4 pillars + 4 walls + slab per floor, prism roof, chimney. Frozen `RigidBody3D` chunks; lose half ground pillars (or all but one wall) → full release. |
-| Terrain | 🧪 | `terrain.gd`: vertex-coloured heightmap `ArrayMesh` (0.75 m quads, flat facets) + `HeightMapShape3D`, 96 m (64 tiles). Craters by blast radius: drone scuff ≈0.2 m, Hellfire ≈0.55 m, Tomahawk ≈1.45 m with rim; repeat hits deepen to 1.6×. Dips-only undulation (≤0.16 m); lots/roads/LZ flattened; ground ramps to the −2.05 m outer plane past 42 m. Roads are terrain paint. **Not yet run — built blind this session; first F5 should check: ground collides (else everything drops 2 m), winding/normals, crater look.** |
+| Terrain | ✅ | `terrain.gd`: vertex-coloured heightmap `ArrayMesh` (0.75 m quads, flat facets, sRGB vertex colours) + `HeightMapShape3D`, 96 m (64 tiles). Craters by blast radius: drone scuff ≈0.2 m, Hellfire ≈0.55 m, Tomahawk ≈1.45 m; rim only on open ground (never in flattened lots/roads). Dips-only undulation (≤6 cm); lots/roads/LZ flattened; ramps to the −2.05 m outer plane past 42 m. Roads are terrain paint. Verified in editor 2026-10-30. |
 | Fire | ✅ | Tile CA (64×64 @ 1.5 m) with wind; colours painted onto the terrain. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
 | Soldiers | ✅ | Infantry wander/panic/ragdoll; engineers chase & extinguish fires. Slim/avg/big body types, vibrant shirts. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). |
 | Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
@@ -75,9 +75,12 @@ scripts/
 
 - **Godot 3D + ortho camera, not 2D.** Meadowvale is a 2D canvas painter's-algorithm renderer; that fights physics debris. 3D flat-shaded with ortho camera gives the same look and real collapse.
 - **Jenga via frozen rigid bodies**, not runtime fracture. Cheap on mobile; collapse = unfreeze.
-- **Fire tuned down (SPREAD 0.2→0.09 etc.)** after one depot was eating half the map. Fire should be a tool you feed, not a free win.
+- **Fire tuned down (SPREAD 0.2→0.09 etc.)** after one depot was eating half the map, and again 2026-10-30 at the chunk level (in-building spread 30%/2.5 s → 18%/3.2 s, landed debris ignites 50% → 30%, blast ignites 22% → 14%). Fire should be a tool you feed, not a free win.
 - **People fly cartoonishly.** Impulse-after-unfreeze was being swallowed by Jolt; now velocity is set directly, with 0.55 gravity. Keep it unrealistic — it's the fun.
 - **Hellfire costs tokens.** Free Hellfire made drones pointless. Drone = earn, Hellfire = spend, Tomahawk = splurge. This is the loop; protect it.
+- **Blast query excludes the terrain.** Jolt returns one `intersect_shape` hit per heightfield *triangle*; a Tomahawk sphere covers ~550, which ate the 512 cap and randomly dropped chunks ("house survived a Tomahawk"). `q.exclude` the terrain body and outer plane; cap is 1024. Anything else that queries the ground must do the same.
+- **Sun is static (late afternoon, `SUN_ELEV`/`SUN_YAW`) for now.** A moving sun re-grids the ortho shadow map every frame and the faceted terrain shimmers; hard shadows exposed acne instead. Day/night still drives colour/energy/sky. Shadow pass is a Next item.
+- **Chunks release by setting velocity directly** (same Jolt impulse-swallow issue as soldiers).
 - **Line-of-sight blocking in sniper mode is a feature.** A roof between scope and HVT means you should have levelled it. Don't "fix".
 - **Heli flies in on demand** and is shootable; stranding the HVT is a valid outcome.
 - **HVT sheltered = blast-proof** so the designed path (flush → snipe) isn't skipped by bombing the house.
@@ -91,6 +94,8 @@ scripts/
 ## 5. Known issues / tech debt
 
 - Draw calls: every chunk is its own `MeshInstance3D`. Fine so far; if device fps dips, build one vertex-coloured `ArrayMesh` per building and swap to per-chunk meshes only on release.
+- **Shadows:** with the sun moving, shadow edges crawl/flicker and roofs show acne stripes (hard filter) or wavy blur (soft). Parked by fixing the sun. Proper fix: fit `directional_shadow_max_distance` to the ortho frustum (it's 260 m), try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light, then re-enable sun motion in `_update_sun`.
+- Hellfire may feel underpowered now that damage is consistent (Joey, 2026-10-30) — watch it; knobs are `_missile(p, 0.4, 3.5, 1.0, 0.25)` power and `c.damage(power * fall * 1.7, …)`.
 - Terrain re-upload is a full-surface `add_surface_from_arrays` per dirty frame. During a big fire that's a few uploads/second; if the device readout dips, switch to `RenderingServer.mesh_surface_update_vertex_region` / `_attribute_region` on the dirty quad ranges.
 - `CollisionShape3D` on the height map is non-uniformly scaled (q, 1, q). Jolt's HeightFieldShape supports it; the editor may show a config warning. If collision misbehaves, scale uniformly and divide `map_data` by q instead.
 - Road dashes and the helipad are flat meshes at y≈0.03; a crater under them leaves them floating (cosmetic).
@@ -102,7 +107,7 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Terrain v2 shakedown** — run it (editor, then device). Verify: ground collision, winding (if the ground is dark/culled flip the two triangles in `Terrain.build`), crater depth/rim feel per weapon (`FireGrid.crater` has the mapping: `depth = 0.26·r − 0.38`, crater `r = 0.72·blast r`), fringe ramp look, perf readout. Then flip the Terrain row to ✅.
+1. **Terrain v2 on device** — editor-verified; check the iPhone perf readout (4096 shadow map, 65k-vert ground re-uploads during fires) and the crater feel per weapon (`FireGrid.crater`: `depth = 0.26·r − 0.38`, crater `r = 0.72·blast r`).
 2. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges, craters. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
 3. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
 4. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
@@ -122,7 +127,7 @@ scripts/
 
 ## 8. Session log
 
-- **2026-10-31** — Terrain v2 built: `terrain.gd` heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Built without a Godot run (no editor reachable from the session) — see Next #1.
+- **2026-10-30 (night)** — Terrain v2 built and verified in editor: heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Shakedown fixed: clockwise winding, sRGB vertex colours, hip-height walker origin, blast query excluding the heightfield (the real cause of "buildings don't collapse"). Sun made static; fire tuned down at chunk level.
 - **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.
 - **2026-10-30 (late)** — Smoke pass (soft sprites, fireball + column). Squads, Terrain v2/craters added to plan after on-device feedback.
 - **2026-10-30** — From empty project to playable on-device vertical slice: world gen, Jenga, fire, soldiers, drones, strikes, AA, HVT/sniper/heli, tokens, SFX, pop-ups, result panel, iOS export. Pan direction fixed. This doc created.
