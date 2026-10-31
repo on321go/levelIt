@@ -121,6 +121,12 @@ func crater(p: Vector3, blast_r: float) -> void:
 	terrain.crater(p, r, depth, rim)
 	if depth < 0.3:
 		return
+	# A real crater is cover: four points around its lip.
+	var cover := get_tree().get_first_node_in_group("cover") as CoverRegistry
+	if cover:
+		for k in 4:
+			var a := k * TAU / 4.0 + 0.4
+			cover.add(p + Vector3(cos(a), 0, sin(a)) * (r * 1.05))
 	var r2 := r * r * 0.8
 	var x0 := clampi(int(floor((p.x - origin.x - r) / tile)), 0, size - 1)
 	var x1 := clampi(int(floor((p.x - origin.x + r) / tile)), 0, size - 1)

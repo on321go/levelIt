@@ -14,6 +14,11 @@ const WALL_T := 0.3
 static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float) -> Dictionary:
 	var stats := {"buildings": 0, "soldiers": 0, "barrels": 0}
 	var half := world_size * 0.5
+	var cover := CoverRegistry.new()
+	cover.name = "Cover"
+	world.add_child(cover)
+	stats["cover"] = cover
+	var squad_lots: Array[Vector3] = []
 
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
@@ -47,7 +52,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		var lot := _lot_center(Vector3(cell.x, 0, cell.y), road_xs, road_zs)
 		var r := rng.randf()
 		if r < 0.55:
-			_house(world, rng, fg, lot, not station_done, stats)
+			_house(world, rng, fg, cover, lot, not station_done, stats)
 			station_done = true
 			if station_done and not stats.has("compound") and stats["buildings"] >= 2:
 				stats["compound"] = lot
@@ -55,7 +60,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			_grove(world, rng, fg, lot, rng.randi_range(5, 9))
 		elif r < 0.84 and depots < 3:
 			depots += 1
-			_depot(world, rng, fg, lot, stats)
+			_depot(world, rng, fg, cover, lot, stats)
+			squad_lots.append(lot)
 		else:
 			open_lots.append(lot)
 	# Landing zone: the open lot nearest the compound (but not adjacent), kept clear.
@@ -74,6 +80,15 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		if lot != lz:
 			_grove(world, rng, fg, lot, rng.randi_range(1, 3))
 	_place_hvt(world, rng, fg, stats, lz)
+	# Squads: one per depot, tethered to the sandbags; one escort at the compound.
+	var cpos: Vector3 = stats.get("compound", Vector3.ZERO)
+	for lot in squad_lots:
+		var sq := Squad.create(world, cover, lot, rng.randi_range(4, 6), cpos)
+		stats["soldiers"] = int(stats["soldiers"]) + sq.members.size()
+	if stats.has("hvt"):
+		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
+		esc.escort_target = stats["hvt"] as Hvt
+		stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
 	return stats
 
 
@@ -189,7 +204,7 @@ static func _windows(wall: Chunk, size: Vector3, side: int, along_x: bool, with_
 		wall.add_child(mi)
 
 
-static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot: Vector3,
+static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3,
 		station: bool, stats: Dictionary) -> void:
 	var w := rng.randf_range(4.6, 6.4)
 	var d := rng.randf_range(3.8, 5.4)
@@ -213,9 +228,12 @@ static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 		var yc := y0 + FLOOR_H * 0.5
 		for sx in [-1, 1]:
 			for sz in [-1, 1]:
-				_chunk(b, Chunk.Kind.PILLAR, f, Vector3(PILLAR, FLOOR_H, PILLAR),
+				var pil := _chunk(b, Chunk.Kind.PILLAR, f, Vector3(PILLAR, FLOOR_H, PILLAR),
 					Vector3(sx * (w * 0.5 - PILLAR * 0.5), yc, sz * (d * 0.5 - PILLAR * 0.5)),
 					wall_c.darkened(0.12), 3.0, 1.0)
+				if f == 0:
+					# Cover just outside each corner; dies with the pillar.
+					cover.add(lot + Vector3(sx * (w * 0.5 + 0.7), 0, sz * (d * 0.5 + 0.7)), pil)
 		for sz in [-1, 1]:
 			var wsize := Vector3(w - 2 * PILLAR, FLOOR_H, WALL_T)
 			var wall := _chunk(b, Chunk.Kind.WALL, f, wsize,
@@ -257,7 +275,7 @@ static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 	if rng.randf() < 0.7:
 		_fence(world, lot, yard)
 	else:
-		_hedge(world, lot, yard)
+		_hedge(world, cover, lot, yard)
 	for k in rng.randi_range(1, 2):
 		var sx := -1.0 if rng.randf() < 0.5 else 1.0
 		var sz := -1.0 if rng.randf() < 0.5 else 1.0
@@ -288,13 +306,16 @@ static func _fence(world: Node3D, lot: Vector3, yard: float) -> void:
 			_prop(world, Vector3(0.1, h, seg), lot + Vector3(s * yard, h * 0.5, half * seg * 0.5), Palette.FENCE, 0.6, 0.4)
 
 
-static func _hedge(world: Node3D, lot: Vector3, yard: float) -> void:
+static func _hedge(world: Node3D, cover: CoverRegistry, lot: Vector3, yard: float) -> void:
 	var h := 0.8
 	var seg := yard * 0.98
 	for s in [-1.0, 1.0]:
 		for half in [-1.0, 1.0]:
-			_prop(world, Vector3(seg, h, 0.6), lot + Vector3(half * seg * 0.5, h * 0.5, s * yard), Palette.HEDGE, 1.0, 0.5)
-			_prop(world, Vector3(0.6, h, seg), lot + Vector3(s * yard, h * 0.5, half * seg * 0.5), Palette.HEDGE, 1.0, 0.5)
+			var a := _prop(world, Vector3(seg, h, 0.6), lot + Vector3(half * seg * 0.5, h * 0.5, s * yard), Palette.HEDGE, 1.0, 0.5)
+			var b := _prop(world, Vector3(0.6, h, seg), lot + Vector3(s * yard, h * 0.5, half * seg * 0.5), Palette.HEDGE, 1.0, 0.5)
+			# Inside face of each hedge segment.
+			cover.add(lot + Vector3(half * seg * 0.5, 0, s * (yard - 0.9)), a)
+			cover.add(lot + Vector3(s * (yard - 0.9), 0, half * seg * 0.5), b)
 
 
 static func _tree(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, pos: Vector3) -> void:
@@ -355,7 +376,7 @@ static func _grove(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 		_tree(world, rng, fg, lot + Vector3(rng.randf_range(-4.0, 4.0), 0, rng.randf_range(-4.0, 4.0)))
 
 
-static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot: Vector3, stats: Dictionary) -> void:
+static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary) -> void:
 	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
 	var n := rng.randi_range(4, 6)
 	for i in n:
@@ -367,12 +388,9 @@ static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 	for i in 8:
 		var a := i * TAU / 8.0
 		var p := lot + Vector3(cos(a), 0.25, sin(a)) * 3.2
-		_prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false, -a)
-	for i in 3:
-		var a := rng.randf() * TAU
-		var s := Soldier.create(Soldier.Role.INFANTRY, lot + Vector3(cos(a), 0, sin(a)) * 2.2)
-		world.add_child(s)
-		stats["soldiers"] = int(stats["soldiers"]) + 1
+		var bag := _prop(world, Vector3(1.3, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false, -a)
+		# Cover on the inside of the sandbag ring; the squad lives here.
+		cover.add(lot + Vector3(cos(a), 0, sin(a)) * 2.4, bag)
 	if rng.randf() < 0.6:
 		var ang := rng.randf() * TAU
 		world.add_child(AaTurret.create(lot + Vector3(cos(ang), 0, sin(ang)) * 4.6))

@@ -3,10 +3,11 @@ extends RigidBody3D
 ## Low-poly figure with a tiny FSM. Kinematic-frozen while alive (we move it by
 ## hand), real rigid body once knocked (ragdoll). Engineers chase fires and put
 ## them out; infantry wander, panic away from blasts, and bail if they stand on
-## a burning tile.
+## a burning tile. Squad members are told where to stand by their Squad
+## (FORM → HOLD, crouched at cover) and go back to it after a panic.
 
 enum Role { INFANTRY, ENGINEER }
-enum State { IDLE, WANDER, PANIC, WORK, RAGDOLL }
+enum State { IDLE, WANDER, PANIC, WORK, RAGDOLL, FORM, HOLD }
 
 const WALK := 2.0
 const RUN := 4.6
@@ -17,6 +18,9 @@ var home := Vector3.ZERO
 var target := Vector3.ZERO
 var speed := WALK
 var down := false
+var squad: Squad = null          # set by Squad.create; drives FORM/HOLD
+var _face_from := Vector3.INF    # at cover: face away from this point
+var _slot := Vector3.INF
 
 var _t := 0.0
 var _fire_check := 0.0
@@ -98,7 +102,26 @@ func _grid() -> FireGrid:
 	return _fire_grid
 
 
+## Squad order: go stand at `slot`, then crouch facing away from `face_from`.
+func assign(slot: Vector3, face_from: Vector3, run := false) -> void:
+	if down:
+		return
+	_slot = Vector3(slot.x, global_position.y, slot.z)
+	target = _slot
+	_face_from = face_from
+	speed = RUN if run else WALK
+	if state != State.PANIC:
+		state = State.FORM
+		_t = 12.0
+
+
 func _pick_wander() -> void:
+	if squad:
+		if _slot != Vector3.INF:
+			target = _slot
+		state = State.FORM
+		_t = 12.0
+		return
 	target = home + Vector3(randf_range(-3.5, 3.5), 0, randf_range(-3.5, 3.5))
 	target.y = global_position.y
 	speed = WALK
@@ -163,6 +186,19 @@ func _physics_process(dt: float) -> void:
 			_step(dt)
 			if _t <= 0.0 or _flat_dist(target) < 0.3:
 				_pick_wander()
+		State.FORM:
+			_step(dt)
+			if _flat_dist(target) < 0.25 or _t <= 0.0:
+				state = State.HOLD
+				_visual.position.y = -0.14  # crouch behind cover
+				if _face_from != Vector3.INF:
+					var away := global_position - _face_from
+					if away.length() > 0.2:
+						_visual.rotation.y = atan2(-away.x, -away.z)
+		State.HOLD:
+			if _flat_dist(target) > 0.6:
+				state = State.FORM
+				_t = 12.0
 		State.WORK:
 			var g := _grid()
 			if g == null:

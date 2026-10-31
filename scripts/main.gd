@@ -473,6 +473,8 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 		var d := sol.global_position.distance_to(pos)
 		if d >= radius and d < radius * 2.8:
 			sol.panic(pos)
+	for n in get_tree().get_nodes_in_group("squads"):
+		(n as Squad).on_blast(pos, radius)
 
 	fire_grid.ignite(pos, radius * 0.35)
 
@@ -577,13 +579,22 @@ func _sniper_shot(screen: Vector2) -> void:
 	var d := scope_cam.project_ray_normal(screen)
 	var hit_pos := Vector3.INF
 	var hit := false
+	var guard: Soldier = null
 	if hvt and is_instance_valid(hvt) and not hvt.down:
 		var tp := hvt.global_position + Vector3(0, 0.3, 0)
 		var t := (tp - o).dot(d)
 		var closest := o + d * t
 		if t > 0.0 and closest.distance_to(tp) < 0.75:
-			hit = true
-			hit_pos = tp
+			# A bodyguard standing on the line takes the round instead.
+			var lq := PhysicsRayQueryParameters3D.create(o, tp)
+			lq.exclude = [hvt.get_rid()]
+			var lr := get_world_3d().direct_space_state.intersect_ray(lq)
+			if lr.has("collider") and lr["collider"] is Soldier and not (lr["collider"] as Soldier).down:
+				guard = lr["collider"] as Soldier
+				hit_pos = lr["position"]
+			else:
+				hit = true
+				hit_pos = tp
 	if not hit:
 		var q := PhysicsRayQueryParameters3D.create(o, o + d * 400.0)
 		var res := get_world_3d().direct_space_state.intersect_ray(q)
@@ -594,7 +605,15 @@ func _sniper_shot(screen: Vector2) -> void:
 	_tracer(o, hit_pos)
 	Sfx.play("crack", 0.0, 0.1)
 	shake = maxf(shake, 0.25)
-	if hit:
+	if guard:
+		var gd := d
+		gd.y = 0.0
+		guard.knock(gd.normalized() * 9.0 + Vector3.UP * 7.0)
+		hud.toast("BODYGUARD", Color("E8A33A"))
+		if sniper_rounds <= 0:
+			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
+			_close_sniper_after(0.8)
+	elif hit:
 		var dir := d
 		dir.y = 0.0
 		dir = dir.normalized()
