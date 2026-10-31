@@ -10,7 +10,7 @@ extends Node3D
 const SUB := 2                # height samples per fire tile edge
 const FLOOR := -1.9           # deepest any vertex goes (outer plane sits just below)
 const EDGE_DROP := -2.0       # terrain ramps down to this at the outer edge
-const DIP := 0.16             # base undulation inside the play area (dips only)
+const DIP := 0.06             # base undulation inside the play area (dips only; flat facets make more read as noise)
 
 var tiles := 0                # fire tiles per side
 var tile := 1.5
@@ -49,7 +49,7 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
 
 	var noise := FastNoiseLite.new()
 	noise.seed = rng.randi()
-	noise.frequency = 0.045
+	noise.frequency = 0.025
 	var bumps := FastNoiseLite.new()
 	bumps.seed = rng.randi()
 	bumps.frequency = 0.09
@@ -62,7 +62,7 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
 			var h := -DIP * clampf(noise.get_noise_2d(wx, wz) * 0.5 + 0.5, 0.0, 1.0)
 			# Outside the play area: bigger rolling bumps, then a ramp down to the outer plane.
 			var fb := smoothstep(play_half - 2.0, play_half + 3.0, m)
-			h += bumps.get_noise_2d(wx, wz) * 0.45 * fb
+			h += bumps.get_noise_2d(wx, wz) * 0.25 * fb
 			h = lerpf(h, EDGE_DROP, smoothstep(play_half, edge, m))
 			heights[hz * nv + hx] = h
 	base = heights.duplicate()
@@ -94,6 +94,7 @@ func build() -> void:
 	mi.mesh = _mesh
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true  # palette colours are sRGB; without this the ground washes out
 	m.roughness = 1.0
 	m.metallic_specular = 0.0
 	mi.material_override = m

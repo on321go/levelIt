@@ -212,7 +212,7 @@ func _step(dt: float) -> void:
 	global_position += d / dist * minf(speed * dt, dist)
 	var g := _grid()
 	if g:
-		global_position.y = g.height_at(global_position)
+		global_position.y = g.height_at(global_position) + 0.46  # origin sits at the hips
 	_visual.rotation.y = atan2(-d.x, -d.z)
 	_visual.position.y = absf(sin(Time.get_ticks_msec() * 0.012 * (speed / WALK))) * 0.06
 
