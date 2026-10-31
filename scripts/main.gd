@@ -30,6 +30,7 @@ var hud: Hud
 var world: Node3D
 var fire_grid: FireGrid
 var fire_pool: FirePool
+var _outer_ground: StaticBody3D
 
 var rng := RandomNumberGenerator.new()
 var seed_value := 0
@@ -128,6 +129,7 @@ func _setup_ground() -> void:
 	# Outer plane below the terrain heightmap (which ramps down to meet it);
 	# also the safety net for debris flung off the map.
 	var ground := StaticBody3D.new()
+	_outer_ground = ground
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(400, 2, 400)
@@ -415,7 +417,10 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 	q.shape = s
 	q.transform = Transform3D(Basis(), pos)
 	q.collide_with_areas = false
-	for h in space.intersect_shape(q, 512):
+	# The heightfield reports a hit per overlapping triangle (hundreds for a
+	# Tomahawk) and would eat the result cap, dropping chunks at random.
+	q.exclude = [fire_grid.terrain.body.get_rid(), _outer_ground.get_rid()]
+	for h in space.intersect_shape(q, 1024):
 		var b: Object = h["collider"]
 		if not (b is Node3D):
 			continue

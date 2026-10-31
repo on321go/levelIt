@@ -28,6 +28,7 @@ var _verts := PackedVector3Array()
 var _norms := PackedVector3Array()
 var _cols := PackedColorArray()
 var _idx := PackedInt32Array()
+var body: StaticBody3D = null   # exclude from blast queries: a sphere vs heightfield returns one hit per triangle
 var _mesh: ArrayMesh
 var _shape: HeightMapShape3D
 var _dirty: Dictionary = {}
@@ -104,7 +105,7 @@ func build() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
-	var body := StaticBody3D.new()
+	body = StaticBody3D.new()
 	body.name = "Body"
 	var cs := CollisionShape3D.new()
 	_shape = HeightMapShape3D.new()
