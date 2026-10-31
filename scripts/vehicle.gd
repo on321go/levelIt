@@ -1,22 +1,31 @@
 class_name Vehicle
 extends Node3D
 ## Troop truck. Frozen-kinematic Chunks (chassis, cab, canopy) on a Node3D that
-## drives a straight road between its base park spot and the far end, unloading
-## its squad at each end for a while. A blast near a moving truck makes it stop
-## and unload. Killing the chassis ejects the squad and blows the fuel tank
+## drives the road grid (RoadNet waypoints) between the bases' motor pools,
+## unloading its squad at each stop for a while. A blast near a moving truck
+## makes it stop and unload. Killing the chassis ejects the squad and blows the fuel tank
 ## (emits `detonated` like a barrel → Main.explode, +1 token).
 
 signal detonated(pos: Vector3, radius: float, power: float)
 
 enum State { PARKED, BOARDING, DRIVE }
 
+# --- tuning knobs -----------------------------------------------------------
 const SPEED := 6.5
 const BOARD_TIMEOUT := 12.0
+const FIRST_DWELL := Vector2(8.0, 20.0)     # parked at spawn before the first run
+const STOP_DWELL := Vector2(20.0, 40.0)     # parked at a destination
+const BLAST_DWELL := Vector2(15.0, 25.0)    # parked after a blast forced a stop
+const BLAST_STOP_R := 12.0                  # a blast this close stops a moving truck
+const WAYPOINT_R := 0.3
+# ---------------------------------------------------------------------------
 
 var state: State = State.PARKED
 var squad: Squad = null
 var park_pos := Vector3.ZERO
-var far_pos := Vector3.ZERO
+var roads: RoadNet = null
+var stops: Array[Vector3] = []   # every base's motor pool (shared list; WorldGen fills it)
+var _route: Array[Vector3] = []
 var _target := Vector3.ZERO
 var _heading := Vector3(0, 0, 1)
 var _t := 0.0
@@ -28,20 +37,20 @@ var _cover: CoverRegistry = null
 var _fire_grid: FireGrid = null
 
 
-static func create(world: Node3D, cover: CoverRegistry, park: Vector3, far: Vector3, sq: Squad) -> Vehicle:
+static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: RoadNet, sq: Squad) -> Vehicle:
 	var v := Vehicle.new()
 	v._cover = cover
 	v.park_pos = park
-	v.far_pos = far
+	v.roads = net
 	v.squad = sq
 	v.position = park
 	v.add_to_group("barrels")   # Main connects `detonated` for everything in this group
 	v.add_to_group("vehicles")
 	world.add_child(v)
 	v._build()
-	v._face(far - park)
+	v._face(v._far_end() - park)
 	v.state = State.PARKED
-	v._t = randf_range(8.0, 20.0)
+	v._t = randf_range(FIRST_DWELL.x, FIRST_DWELL.y)
 	sq.vehicle = v
 	sq.deploy_at(v.global_position, v._heading)
 	v._add_flank_cover()
@@ -136,8 +145,8 @@ func _remove_flank_cover() -> void:
 func on_blast(pos: Vector3) -> void:
 	if _dead or state != State.DRIVE:
 		return
-	if pos.distance_to(global_position) < 12.0:
-		_unload(randf_range(15.0, 25.0))
+	if pos.distance_to(global_position) < BLAST_STOP_R:
+		_unload(randf_range(BLAST_DWELL.x, BLAST_DWELL.y))
 
 
 func _unload(hold: float) -> void:
@@ -156,11 +165,43 @@ func _board() -> void:
 		squad.board(self)
 
 
+## Far end of whichever road we're on, away from the map centre side we're on.
+func _far_end() -> Vector3:
+	if roads == null:
+		return park_pos + Vector3(0, 0, 20.0)
+	var sn := roads.snap(global_position)
+	var p: Vector3 = sn["pos"]
+	if bool(sn["x_road"]):
+		p.z = roads.reach if global_position.z < 0.0 else -roads.reach
+	else:
+		p.x = roads.reach if global_position.x < 0.0 else -roads.reach
+	return p
+
+
+## Next destination: another base's motor pool (random), else a road far end.
+func _pick_destination() -> Vector3:
+	var options: Array[Vector3] = []
+	for s in stops:
+		if s.distance_to(global_position) > 6.0:
+			options.append(s)
+	if options.is_empty() or randf() < 0.25:
+		return _far_end()
+	return options[randi() % options.size()]
+
+
 func _depart() -> void:
 	if squad and is_instance_valid(squad):
 		squad.mount_into(self)
 	state = State.DRIVE
-	_target = far_pos if global_position.distance_to(far_pos) > global_position.distance_to(park_pos) else park_pos
+	var dest := _pick_destination()
+	_route = roads.route(global_position, dest) if roads else [dest] as Array[Vector3]
+	if _route.is_empty():
+		_route.append(dest)
+	_next_leg()
+
+
+func _next_leg() -> void:
+	_target = _route.pop_front()
 	_face(_target - global_position)
 
 
@@ -184,8 +225,11 @@ func _process(dt: float) -> void:
 			var d := _target - global_position
 			d.y = 0.0
 			var dist := d.length()
-			if dist < 0.3:
-				_unload(randf_range(20.0, 40.0))
+			if dist < WAYPOINT_R:
+				if _route.is_empty():
+					_unload(randf_range(STOP_DWELL.x, STOP_DWELL.y))
+				else:
+					_next_leg()
 				return
 			global_position += d / dist * minf(SPEED * dt, dist)
 			var g := _grid()

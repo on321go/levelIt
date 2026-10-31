@@ -9,6 +9,20 @@ extends Node
 
 enum State { HOLD, ADVANCE, FALLBACK, SCATTER, ESCORT, BOARDING, MOUNTED }
 
+# --- tuning knobs -----------------------------------------------------------
+const HOLD_TIME := Vector2(12.0, 25.0)      # between patrol legs / re-evaluations
+const MOVE_HOLD := Vector2(15.0, 30.0)      # hold after an advance or fallback
+const ADVANCE_RANGE := Vector2(4.0, 12.0)   # cover this far from the blast to advance to
+const ADVANCE_LEASH := 35.0                 # never advance farther than this from the anchor
+const ADVANCE_MEMORY := 30.0                # seconds a blast stays interesting
+const SUPPRESS_R := 14.0                    # blasts this close to the anchor count
+const SUPPRESS_N := 2                       # ...this many within SUPPRESS_WINDOW → fallback
+const SUPPRESS_WINDOW := 5.0
+const FALLBACK_LEASH := 30.0
+const PATROL_RADIUS := Vector2(4.5, 7.0)
+const SCATTER_TIME := 4.5
+# ---------------------------------------------------------------------------
+
 const RING: Array[Vector3] = [
 	Vector3(1.0, 0, 0.9), Vector3(-1.0, 0, 0.9), Vector3(1.3, 0, -0.6),
 	Vector3(-1.3, 0, -0.6), Vector3(0, 0, 1.4), Vector3(0, 0, -1.3),
@@ -45,7 +59,7 @@ static func create(world: Node3D, cover: CoverRegistry, at: Vector3, n: int, com
 		sol.squad = s
 		world.add_child(sol)
 		s.members.append(sol)
-	s._hold_t = randf_range(12.0, 25.0)
+	s._hold_t = randf_range(HOLD_TIME.x, HOLD_TIME.y)
 	s._assign()
 	return s
 
@@ -162,12 +176,12 @@ func on_blast(pos: Vector3, _radius: float) -> void:
 	_last_blast_t = t
 	if state in [State.ESCORT, State.MOUNTED, State.BOARDING]:
 		return
-	if pos.distance_to(anchor) > 14.0:
+	if pos.distance_to(anchor) > SUPPRESS_R:
 		return
 	_blast_times.append(t)
-	while not _blast_times.is_empty() and t - _blast_times[0] > 5.0:
+	while not _blast_times.is_empty() and t - _blast_times[0] > SUPPRESS_WINDOW:
 		_blast_times.pop_front()
-	if _blast_times.size() >= 2:
+	if _blast_times.size() >= SUPPRESS_N:
 		_blast_times.clear()
 		_fallback(pos)
 
@@ -179,7 +193,7 @@ func _fallback(from: Vector3) -> void:
 		p = _cover.best(func(c: CoverRegistry.CoverPoint) -> float:
 			var d_blast := c.pos.distance_to(from)
 			var d_anchor := c.pos.distance_to(anchor)
-			if d_blast < here + 3.0 or d_anchor > 30.0:
+			if d_blast < here + 3.0 or d_anchor > FALLBACK_LEASH:
 				return -INF
 			return d_blast - 0.5 * c.pos.distance_to(compound))
 	if p == null:
@@ -187,14 +201,14 @@ func _fallback(from: Vector3) -> void:
 		return
 	anchor = p.pos
 	state = State.FALLBACK
-	_hold_t = randf_range(15.0, 30.0)
+	_hold_t = randf_range(MOVE_HOLD.x, MOVE_HOLD.y)
 	_assign()
 
 
 func _scatter(from: Vector3) -> void:
 	_release_claims()
 	state = State.SCATTER
-	_scatter_t = 4.5
+	_scatter_t = SCATTER_TIME
 	for m in _alive():
 		m.panic(from)
 
@@ -202,7 +216,7 @@ func _scatter(from: Vector3) -> void:
 ## Base squads walk a loose loop around their building between holds.
 func _patrol() -> void:
 	var a := randf() * TAU
-	anchor = base + Vector3(cos(a), 0, sin(a)) * randf_range(4.5, 7.0)
+	anchor = base + Vector3(cos(a), 0, sin(a)) * randf_range(PATROL_RADIUS.x, PATROL_RADIUS.y)
 	state = State.ADVANCE
 	_assign()
 
@@ -212,14 +226,14 @@ func _advance_toward(pos: Vector3) -> void:
 	if _cover:
 		p = _cover.best(func(c: CoverRegistry.CoverPoint) -> float:
 			var d := c.pos.distance_to(pos)
-			if d < 4.0 or d > 12.0 or c.pos.distance_to(anchor) > 35.0:
+			if d < ADVANCE_RANGE.x or d > ADVANCE_RANGE.y or c.pos.distance_to(anchor) > ADVANCE_LEASH:
 				return -INF
 			return -d)
 	if p == null:
 		return
 	anchor = p.pos
 	state = State.ADVANCE
-	_hold_t = randf_range(15.0, 30.0)
+	_hold_t = randf_range(MOVE_HOLD.x, MOVE_HOLD.y)
 	_assign()
 
 
@@ -251,13 +265,13 @@ func _process(dt: float) -> void:
 				var p: CoverRegistry.CoverPoint = _cover.nearest_free(alive[0].global_position, 40.0) if _cover else null
 				anchor = p.pos if p else alive[0].global_position
 				state = State.HOLD
-				_hold_t = randf_range(12.0, 25.0)
+				_hold_t = randf_range(HOLD_TIME.x, HOLD_TIME.y)
 				_assign()
 		State.HOLD, State.ADVANCE, State.FALLBACK:
 			_hold_t -= dt
 			if _hold_t <= 0.0:
-				_hold_t = randf_range(12.0, 25.0)
-				if _now() - _last_blast_t < 30.0 and _last_blast.distance_to(anchor) > 8.0:
+				_hold_t = randf_range(HOLD_TIME.x, HOLD_TIME.y)
+				if _now() - _last_blast_t < ADVANCE_MEMORY and _last_blast.distance_to(anchor) > 8.0:
 					_advance_toward(_last_blast)
 				elif base != Vector3.INF:
 					_patrol()

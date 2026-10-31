@@ -31,6 +31,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		_road(world, fg, Vector3(rx, 0, 0), Vector3(ROAD_W, 0, world_size), true)
 	for rz in road_zs:
 		_road(world, fg, Vector3(0, 0, rz), Vector3(world_size, 0, ROAD_W), false)
+	var roads := RoadNet.new(road_xs, road_zs, half - 6.0)
+	stats["roads"] = roads
 
 	var cells: Array[Vector2] = []
 	var c := -half + CELL * 0.5
@@ -91,6 +93,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	# Bases: up to three houses (not the compound) each garrisoned by 10–15 men
 	# who patrol around it. A flag marks the base.
 	var bases := 0
+	var trucks: Array[Vehicle] = []
+	var motor_pools: Array[Vector3] = []
 	for lot in house_lots:
 		if bases >= 3:
 			break
@@ -103,41 +107,20 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		# Bases are AA areas: the turret covers the garrison and the motor pool.
 		world.add_child(AaTurret.create(lot + Vector3(-CELL * 0.42, 0, -CELL * 0.42)))
 		# Troop truck parked on the nearest road, ferrying a 6-man detachment
-		# to the far end of that road and back.
-		var park := _road_point_near(lot, road_xs, road_zs, half)
-		var ppos: Vector3 = park["pos"]
-		var pfar: Vector3 = park["far"]
+		# between the bases' motor pools over the road grid.
+		var ppos: Vector3 = roads.snap(lot)["pos"]
 		var det := Squad.create(world, cover, ppos, 6, cpos)
 		stats["soldiers"] = int(stats["soldiers"]) + det.members.size()
-		Vehicle.create(world, cover, ppos, pfar, det)
+		trucks.append(Vehicle.create(world, cover, ppos, roads, det))
+		motor_pools.append(ppos)
 		bases += 1
+	for tr in trucks:
+		tr.stops = motor_pools
 	if stats.has("hvt"):
 		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
 		esc.escort_target = stats["hvt"] as Hvt
 		stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
 	return stats
-
-
-## Nearest point on the road grid to `p` (on the road centre line) and the
-## far end of that road, for a truck route.
-static func _road_point_near(p: Vector3, road_xs: Array[float], road_zs: Array[float], half: float) -> Dictionary:
-	var best_d := INF
-	var pos := Vector3.ZERO
-	var far := Vector3.ZERO
-	var reach := half - 6.0
-	for rx in road_xs:
-		var d := absf(p.x - rx)
-		if d < best_d:
-			best_d = d
-			pos = Vector3(rx, 0, clampf(p.z, -reach, reach))
-			far = Vector3(rx, 0, reach if p.z < 0.0 else -reach)
-	for rz in road_zs:
-		var d := absf(p.z - rz)
-		if d < best_d:
-			best_d = d
-			pos = Vector3(clampf(p.x, -reach, reach), 0, rz)
-			far = Vector3(reach if p.x < 0.0 else -reach, 0, rz)
-	return {"pos": pos, "far": far}
 
 
 static func _lot_center(center: Vector3, road_xs: Array[float], road_zs: Array[float]) -> Vector3:
