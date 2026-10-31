@@ -370,30 +370,36 @@ func _build_scope(root: Control) -> void:
 	_scope.visible = false
 	root.add_child(_scope)
 
-	var vignette := TextureRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vignette.stretch_mode = TextureRect.STRETCH_SCALE
-	var gt := GradientTexture2D.new()
-	gt.width = 256
-	gt.height = 256
-	gt.fill = GradientTexture2D.FILL_RADIAL
-	gt.fill_from = Vector2(0.5, 0.5)
-	gt.fill_to = Vector2(0.5, 0.0)
-	var g := Gradient.new()
-	g.set_color(0, Color(0, 0, 0, 0.0))
-	g.set_color(1, Color(0, 0, 0, 0.92))
-	g.add_point(0.62, Color(0, 0, 0, 0.0))
-	g.add_point(0.72, Color(0, 0, 0, 0.9))
-	gt.gradient = g
-	vignette.texture = gt
-	_scope.add_child(vignette)
-
-	# Crosshair lives in a movable Control: Main drags it with the finger.
+	# Crosshair lives in a movable Control: Main drags it with the finger. The
+	# scope circle (vignette) is its child, so the eyepiece follows the reticle.
 	_cross = Control.new()
 	_cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cross.position = get_viewport().get_visible_rect().size * 0.5
 	_scope.add_child(_cross)
+
+	var vp := get_viewport().get_visible_rect().size
+	var side := maxf(vp.x, vp.y) * 2.6   # big enough to black out the screen wherever the reticle is
+	var vignette := TextureRect.new()
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	vignette.size = Vector2(side, side)
+	vignette.position = Vector2(-side, -side) * 0.5
+	var gt := GradientTexture2D.new()
+	gt.width = 512
+	gt.height = 512
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	# Clear eyepiece ≈ 0.19 of the texture half-size → ~620 px radius on a 1170-wide canvas.
+	var r := 620.0 / (side * 0.5)
+	g.set_color(0, Color(0, 0, 0, 0.0))
+	g.set_color(1, Color(0, 0, 0, 0.92))
+	g.add_point(r, Color(0, 0, 0, 0.0))
+	g.add_point(r + 0.03, Color(0, 0, 0, 0.9))
+	gt.gradient = g
+	vignette.texture = gt
+	_cross.add_child(vignette)
 	var cross_h := ColorRect.new()
 	cross_h.color = Color(1, 1, 1, 0.8)
 	cross_h.set_anchors_preset(Control.PRESET_CENTER)

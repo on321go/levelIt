@@ -649,8 +649,9 @@ func _sweep_scope(rdt: float) -> void:
 	var fwd := -scope_cam.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
-	# Screen up = further into the scene.
-	var v := (right * push.x - fwd * push.y) * SCOPE_SWEEP * rdt
+	# Screen up = further into the scene. The scope pitches only ~23°, so a
+	# metre forward is foreshortened on screen; boost it so both axes feel equal.
+	var v := (right * push.x - fwd * push.y * 2.4) * SCOPE_SWEEP * rdt
 	_scope_centre += v
 	var lim := WORLD * 0.5
 	_scope_centre.x = clampf(_scope_centre.x, -lim, lim)
