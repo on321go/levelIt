@@ -45,6 +45,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		_road(world, fg, Vector3(0, 0, rz), Vector3(world_size, 0, ROAD_W), false)
 	var roads := RoadNet.new(road_xs, road_zs, minf(half - 6.0, 30.0))
 	stats["roads"] = roads
+	_lamps(world, roads, half)
 
 	var cells: Array[Vector2] = []
 	var c := -half + CELL * 0.5
@@ -456,6 +457,52 @@ static func _chunk(b: Building, kind: Chunk.Kind, f: int, size: Vector3, pos: Ve
 	b.register(c)
 	b.add_child(c)
 	return c
+
+
+## Street lamps along every road, alternating sides every LAMP_STEP metres,
+## none at the crossings. The pole is a knockable prop; the head is a pane
+## NightLights turns on after dark and off once the pole is down.
+const LAMP_STEP := 12.0
+const LAMP_OFF := ROAD_W * 0.5 + 0.45   # kerb side; inside the Military Base HESCO line
+
+static func _lamps(world: Node3D, roads: RoadNet, half: float) -> void:
+	var lines: Array[Array] = []
+	for rx in roads.xs:
+		lines.append([true, rx])
+	for rz in roads.zs:
+		lines.append([false, rz])
+	for ln in lines:
+		var x_road: bool = ln[0]
+		var line: float = ln[1]
+		var side := 1.0
+		var t := -half + 6.0
+		while t < half - 4.0:
+			var others: Array[float] = roads.zs if x_road else roads.xs
+			var at_cross := false
+			for o in others:
+				if absf(t - o) < ROAD_W * 0.5 + 2.0:
+					at_cross = true
+			if not at_cross:
+				var p := Vector3(line + side * LAMP_OFF, 2.0, t) if x_road else Vector3(t, 2.0, line + side * LAMP_OFF)
+				var pole := _prop(world, Vector3(0.14, 4.0, 0.14), p, Palette.SCORCH, 1.5, 0.5, false)
+				var arm := MeshInstance3D.new()
+				var am := BoxMesh.new()
+				am.size = Vector3(1.0, 0.1, 0.1) if x_road else Vector3(0.1, 0.1, 1.0)
+				arm.mesh = am
+				arm.position = (Vector3(-side * 0.45, 1.95, 0) if x_road else Vector3(0, 1.95, -side * 0.45))
+				arm.material_override = Palette.mat(Palette.SCORCH)
+				pole.add_child(arm)
+				var head := MeshInstance3D.new()
+				var hm := BoxMesh.new()
+				hm.size = Vector3(0.5, 0.16, 0.32) if x_road else Vector3(0.32, 0.16, 0.5)
+				head.mesh = hm
+				head.position = (Vector3(-side * 0.85, 1.88, 0) if x_road else Vector3(0, 1.88, -side * 0.85))
+				head.material_override = Palette.mat(Palette.GLASS)
+				head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				pole.add_child(head)
+				NightLights.tag_window(head, true, true)
+			side = -side
+			t += LAMP_STEP
 
 
 static func _prop(world: Node3D, size: Vector3, pos: Vector3, color: Color, mass: float, hp: float,

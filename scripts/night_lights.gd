@@ -30,11 +30,12 @@ static func lit_mat(cool := false) -> StandardMaterial3D:
 	return _lit_mat_cool if cool else _lit_mat
 
 
-## Called by WorldGen for every pane. `cool` = office/curtain-wall glazing.
-static func tag_window(mi: MeshInstance3D, cool := false) -> void:
+## Called by WorldGen for every pane. `cool` = office/curtain-wall glazing;
+## `always` = street lamps and the like, never dark by occupancy.
+static func tag_window(mi: MeshInstance3D, cool := false, always := false) -> void:
 	mi.add_to_group("windows")
 	mi.set_meta("cool", cool)
-	mi.set_meta("occupied", randf() < OCCUPANCY)
+	mi.set_meta("occupied", always or randf() < OCCUPANCY)
 
 
 func update(lit: float) -> void:
