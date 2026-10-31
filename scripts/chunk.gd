@@ -6,6 +6,8 @@ extends RigidBody3D
 
 enum Kind { PILLAR, WALL, SLAB, ROOF, DECOR }
 
+const FAST_BURN := 1.6   # thermite burn-through time
+
 signal lost(chunk: Chunk)   # shattered or burnt through (owners other than Building listen)
 
 var kind: Kind = Kind.WALL
@@ -79,14 +81,21 @@ func shatter(from: Vector3, power: float) -> void:
 	Game.add(10)
 
 
-func ignite() -> void:
-	if burning or not flammable or _dead and released:
+## `fast` is thermite: the piece burns through in a couple of seconds (and
+## spreads at once) instead of smouldering for ten.
+func ignite(fast := false) -> void:
+	if burning:
+		if fast:
+			_burn_t = minf(_burn_t, FAST_BURN + randf() * 0.6)
+			_spread_t = minf(_spread_t, 0.5)
+		return
+	if not flammable or _dead and released:
 		return
 	burning = true
 	if building:
 		building.notify_damage()
-	_burn_t = 10.0 + randf() * 6.0
-	_spread_t = 2.0
+	_burn_t = (FAST_BURN + randf() * 0.6) if fast else (10.0 + randf() * 6.0)
+	_spread_t = 0.5 if fast else 2.0
 	var mi := get_node_or_null("Mesh") as MeshInstance3D
 	if mi:
 		mi.material_override = Palette.mat(Palette.CHAR)

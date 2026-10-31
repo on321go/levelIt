@@ -4,10 +4,11 @@ extends Node3D
 ## pan, pinch (or wheel) to zoom. Everything is built in code; main.tscn is
 ## just this script on a Node3D.
 
-enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON }
+enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON, HOWITZER, GUN_RUN, THERMITE }
 
 const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
+const THERMITE_R := 1.2          # contact radius: the roof it hits and whatever is just under
 
 const WORLD := 80.0
 const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
@@ -394,7 +395,7 @@ func _fire_at(screen: Vector2) -> void:
 	var p := _ground_point(screen)
 	if p == Vector3.INF:
 		return
-	if weapon == Weapon.DRONE or weapon == Weapon.RECON:
+	if weapon in [Weapon.DRONE, Weapon.RECON, Weapon.THERMITE]:
 		if drone_pips <= 0:
 			hud.toast("RECHARGING", Color("7EC3D6"))
 			return
@@ -403,6 +404,10 @@ func _fire_at(screen: Vector2) -> void:
 		if weapon == Weapon.RECON:
 			# Costs a pip: recon vs. strike is a real choice. Dies to AA like a Dart.
 			ReconDrone.launch_recon(self, _edge_point_toward(p), p)
+			return
+		if weapon == Weapon.THERMITE:
+			var t := ThermiteDrone.launch_thermite(self, _edge_point_toward(p), p)
+			t.impact.connect(_on_thermite_impact)
 			return
 		var d := Drone.launch(self, _edge_point_toward(p), p)
 		d.impact.connect(_on_drone_impact)
@@ -454,6 +459,45 @@ func _edge_point_toward(p: Vector3) -> Vector3:
 
 func _on_drone_impact(pos: Vector3) -> void:
 	explode(pos, 2.2, 0.75)
+
+
+## Thermite: no crater, no real blast. Everything flammable within reach
+## catches and burns through fast (the roof it landed on first), fuses light,
+## the ground under it burns. Concrete (non-flammable chunks) shrugs it off.
+func _on_thermite_impact(pos: Vector3) -> void:
+	ExplosionFX.spawn(self, pos, 1.0)
+	Sfx.play("pop", -2.0, 0.1)
+	Sfx.play("rumble", -12.0, 0.2)
+	shake = maxf(shake, 0.08)
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	var s := SphereShape3D.new()
+	s.radius = THERMITE_R
+	q.shape = s
+	q.transform = Transform3D(Basis(), pos)
+	q.collide_with_areas = false
+	q.exclude = [fire_grid.terrain.body.get_rid(), _outer_ground.get_rid()]
+	var lit := 0
+	for h in space.intersect_shape(q, 256):
+		var b: Object = h["collider"]
+		if b is Chunk:
+			var c := b as Chunk
+			if c.flammable and not c.burning:
+				lit += 1
+			c.ignite(true)
+		elif b is Soldier:
+			var sol := b as Soldier
+			if not sol.down:
+				var dir := sol.global_position - pos
+				dir.y = 0.0
+				dir = dir.normalized() if dir.length() > 0.2 else Vector3(1, 0, 0)
+				sol.knock(dir * 5.0 + Vector3.UP * 5.0)
+		elif b is Barrel:
+			(b as Barrel).light(0.4)
+	if pos.y <= 2.5:
+		fire_grid.ignite(pos, 1.5)
+	if lit > 0:
+		hud.toast("BURN THROUGH", Color("FF8A2A"))
 
 
 func _missile(target: Vector3, flight: float, radius: float, power: float, girth: float) -> void:
