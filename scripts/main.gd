@@ -53,6 +53,7 @@ var sniper_rounds := SNIPER_ROUNDS
 var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
 var tier := 0                    # index into Mission.TIERS; NEXT MAP after a win advances it
+var daily := false               # today's shared seed; best score kept per date
 var _last_success := false
 var hvt_killed := 0
 var hvt_escaped := 0
@@ -93,6 +94,9 @@ func _ready() -> void:
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
 	hud.scope_requested.connect(open_scope)
+	hud.daily_requested.connect(func() -> void:
+		daily = not daily
+		_regenerate(Game.daily_seed(Game.daily_date()) if daily else randi()))
 	hud.tier_cycle_requested.connect(func() -> void:
 		tier = (tier + 1) % Mission.count()
 		_regenerate(randi()))
@@ -206,7 +210,8 @@ func _regenerate(new_seed: int) -> void:
 	if sniper_active:
 		_exit_sniper()
 	_end_bullet_time()
-	hud.set_seed(seed_value, String(m["name"]), tier + 1)
+	hud.set_seed(seed_value, String(m["name"]), tier + 1, Game.daily_date() if daily else "")
+	hud.set_best(Game.best(_score_key()))
 	hud.set_wreckage(0.0)
 	cam_rig.position = Vector3.ZERO
 	cam_size = 90.0
@@ -371,11 +376,18 @@ func _on_new_map() -> void:
 	_regenerate(randi())
 
 
-## Result panel: a win climbs the ladder, a loss replays the tier.
+## Result panel: a win climbs the ladder, a loss replays the tier. A daily is
+## one map: NEXT drops back to the ladder.
 func _on_next_map() -> void:
-	if _last_success:
+	if daily:
+		daily = false
+	elif _last_success:
 		tier = mini(tier + 1, Mission.count() - 1)
 	_regenerate(randi())
+
+
+func _score_key() -> String:
+	return ("daily:" + Game.daily_date()) if daily else ("tier:%d" % tier)
 
 
 func _fire_at(screen: Vector2) -> void:
@@ -627,9 +639,13 @@ func _check_mission_end() -> void:
 	_mission_over = true
 	_last_success = hvt_escaped == 0
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
+	var key := _score_key()
+	var new_best := Game.record(key, Game.score)
+	var best := Game.best(key)
+	hud.set_best(best)
+	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
 	get_tree().create_timer(2.2, true, false, true).timeout.connect(
-		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(),
-			String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""))
+		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best))
 
 
 ## Reticle near a screen edge pans the scope that way, like sweeping a real one.

@@ -8,6 +8,7 @@ signal skip_requested
 signal next_map_requested
 signal tier_cycle_requested
 signal scope_requested
+signal daily_requested
 
 var _score: Label
 var _mult: Label
@@ -24,6 +25,7 @@ var _btn_tomahawk: Button
 var _btn_drone: Button
 var _btn_recon: Button
 var _btn_scope: Button
+var _best: Label
 var _pips: Label
 var _pip_bar: ProgressBar
 var _toast: Label
@@ -81,7 +83,7 @@ func _ready() -> void:
 	tr.offset_left = -640
 	tr.offset_right = -margin
 	tr.offset_top = top
-	tr.offset_bottom = top + 220
+	tr.offset_bottom = top + 300
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # never spill past the right edge
 	root.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
@@ -113,6 +115,20 @@ func _ready() -> void:
 	btn_new.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
 	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
 	tr.add_child(btn_new)
+	var btn_daily := Button.new()
+	btn_daily.text = "DAILY  ☀"
+	btn_daily.flat = true
+	btn_daily.focus_mode = Control.FOCUS_NONE
+	btn_daily.custom_minimum_size = Vector2(0, 44)
+	btn_daily.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	btn_daily.add_theme_font_size_override("font_size", 20)
+	btn_daily.add_theme_color_override("font_color", Color("E8C246"))
+	btn_daily.add_theme_color_override("font_hover_color", Color("F4D86A"))
+	btn_daily.add_theme_color_override("font_pressed_color", Color.WHITE)
+	btn_daily.pressed.connect(func() -> void: daily_requested.emit())
+	tr.add_child(btn_daily)
+	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
+	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_toast = _label(root, "", 44, Color("E8C246"))
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -252,8 +268,15 @@ func set_hvts(killed: int, escaped: int, total: int) -> void:
 	_hvts.text = "HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")
 
 
-func set_seed(s: int, mission := "", tier := 1) -> void:
-	_seed.text = ("%s %d · seed %d  ▸" % [mission, tier, s]) if mission != "" else "seed %d" % s
+func set_seed(s: int, mission := "", tier := 1, daily_date := "") -> void:
+	if daily_date != "":
+		_seed.text = "DAILY %s · %s  ▸" % [daily_date.substr(5), mission]
+	else:
+		_seed.text = ("%s %d · seed %d  ▸" % [mission, tier, s]) if mission != "" else "seed %d" % s
+
+
+func set_best(b: int) -> void:
+	_best.text = ("BEST %s" % _fmt(b)) if b > 0 else ""
 
 
 func toast(text: String, color := Color("E8C246")) -> void:
@@ -523,7 +546,7 @@ func _build_result(root: Control) -> void:
 	row.add_child(keep)
 
 
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "") -> void:
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false) -> void:
 	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
 	if success:
 		_result_title.text = "TARGET ELIMINATED" if total == 1 else "ALL TARGETS ELIMINATED"
@@ -535,6 +558,10 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 	_result_body.text = "SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
 	if total > 1:
 		_result_body.text += "\nTARGETS  %d / %d" % [killed, total]
+	if new_best:
+		_result_body.text += "\n★ NEW BEST ★"
+	elif best > 0:
+		_result_body.text += "\nBEST  %s" % _fmt(best)
 	_result.visible = true
 
 

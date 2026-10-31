@@ -26,6 +26,38 @@ var tokens := START_TOKENS
 var _chain_t := 0.0
 var _debris: Array[Node] = []
 
+# ---------------------------------------------------------------- persistence
+const SAVE_PATH := "user://save.cfg"
+var _save := ConfigFile.new()
+
+
+func _ready() -> void:
+	_save.load(SAVE_PATH)   # missing file is fine: everything reads as 0
+
+
+## Best score for a key ("tier:0", "daily:2026-10-31"). 0 if never played.
+func best(key: String) -> int:
+	return int(_save.get_value("best", key, 0))
+
+
+## Record a finished run; true if it's a new best.
+func record(key: String, s: int) -> bool:
+	if s <= best(key):
+		return false
+	_save.set_value("best", key, s)
+	_save.save(SAVE_PATH)
+	return true
+
+
+## Today's date (UTC) as the daily key, and a seed everyone shares for it.
+static func daily_date() -> String:
+	var d := Time.get_datetime_dict_from_system(true)
+	return "%04d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])]
+
+
+static func daily_seed(date: String) -> int:
+	return int(hash("blowitup:" + date) & 0x7FFFFFFF)
+
 
 func add(points: int, big := false, pos: Vector3 = Vector3.INF) -> void:
 	if big:
