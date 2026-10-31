@@ -95,6 +95,7 @@ func _setup_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 260.0
 	sun.light_energy = 1.2
+	sun.rotation_degrees = Vector3(-52.0, 35.0, 0.0)
 	add_child(sun)
 
 
@@ -214,7 +215,9 @@ func _update_sun() -> void:
 	var day := 0.5 - 0.5 * cos(time_of_day * TAU)
 	var elev := lerpf(-12.0, 62.0, day)
 	var lit := clampf(elev / 20.0, 0.0, 1.0)
-	sun.rotation_degrees = Vector3(-maxf(elev, 1.0), lerpf(-60.0, 240.0, time_of_day), 0)
+	# Sun direction is fixed: a moving light makes the ortho shadow map re-grid
+	# every frame and the faceted terrain shimmers. Time of day only drives
+	# colour, energy and sky.
 	sun.light_energy = lerpf(0.0, 1.3, lit)
 	sun.shadow_enabled = elev > 3.0
 	sun.light_color = Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.98, 0.93), clampf((elev - 10.0) / 40.0, 0.0, 1.0))
