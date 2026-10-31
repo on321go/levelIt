@@ -19,6 +19,7 @@ var target := Vector3.ZERO
 var speed := WALK
 var down := false
 var squad: Squad = null          # set by Squad.create; drives FORM/HOLD
+var mounted := false             # riding in a Vehicle: hidden, no collision, no FSM
 var _face_from := Vector3.INF    # at cover: face away from this point
 var _slot := Vector3.INF
 
@@ -118,6 +119,20 @@ func _grid() -> FireGrid:
 	return _fire_grid
 
 
+func set_mounted(on: bool, at: Vector3 = Vector3.INF) -> void:
+	mounted = on
+	visible = not on
+	collision_layer = 0 if on else 1
+	collision_mask = 0 if on else 1
+	if not on and at != Vector3.INF:
+		global_position = Vector3(at.x, global_position.y, at.z)
+		var g := _grid()
+		if g:
+			global_position.y = g.height_at(global_position) + 0.46
+		state = State.HOLD
+		_visual.position.y = 0.0
+
+
 ## Squad order: go stand at `slot`, then crouch facing away from `face_from`.
 func assign(slot: Vector3, face_from: Vector3, run := false) -> void:
 	if down:
@@ -161,6 +176,8 @@ func panic(from: Vector3) -> void:
 func knock(impulse: Vector3) -> void:
 	if down:
 		return
+	if mounted:
+		set_mounted(false, global_position)
 	down = true
 	state = State.RAGDOLL
 	freeze = false
@@ -177,7 +194,7 @@ func knock(impulse: Vector3) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if down:
+	if down or mounted:
 		return
 	_t -= dt
 	_fire_check -= dt

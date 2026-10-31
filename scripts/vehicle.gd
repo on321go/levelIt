@@ -1,0 +1,211 @@
+class_name Vehicle
+extends Node3D
+## Troop truck. Frozen-kinematic Chunks (chassis, cab, canopy) on a Node3D that
+## drives a straight road between its base park spot and the far end, unloading
+## its squad at each end for a while. A blast near a moving truck makes it stop
+## and unload. Killing the chassis ejects the squad and blows the fuel tank
+## (emits `detonated` like a barrel → Main.explode, +1 token).
+
+signal detonated(pos: Vector3, radius: float, power: float)
+
+enum State { PARKED, BOARDING, DRIVE }
+
+const SPEED := 6.5
+const BOARD_TIMEOUT := 12.0
+
+var state: State = State.PARKED
+var squad: Squad = null
+var park_pos := Vector3.ZERO
+var far_pos := Vector3.ZERO
+var _target := Vector3.ZERO
+var _heading := Vector3(0, 0, 1)
+var _t := 0.0
+var _dead := false
+var _chassis: Chunk = null
+var _parts: Array[Chunk] = []
+var _flank_cover: Array[CoverRegistry.CoverPoint] = []
+var _cover: CoverRegistry = null
+var _fire_grid: FireGrid = null
+
+
+static func create(world: Node3D, cover: CoverRegistry, park: Vector3, far: Vector3, sq: Squad) -> Vehicle:
+	var v := Vehicle.new()
+	v._cover = cover
+	v.park_pos = park
+	v.far_pos = far
+	v.squad = sq
+	v.position = park
+	v.add_to_group("barrels")   # Main connects `detonated` for everything in this group
+	v.add_to_group("vehicles")
+	world.add_child(v)
+	v._build()
+	v._face(far - park)
+	v.state = State.PARKED
+	v._t = randf_range(8.0, 20.0)
+	sq.vehicle = v
+	sq.deploy_at(v.global_position, v._heading)
+	v._add_flank_cover()
+	return v
+
+
+func _part(size: Vector3, pos: Vector3, color: Color, mass: float, hp: float) -> Chunk:
+	var c := Chunk.new()
+	c.kind = Chunk.Kind.DECOR
+	c.mass = mass
+	c.hp = hp
+	var mi := MeshInstance3D.new()
+	mi.name = "Mesh"
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = Palette.mat(color)
+	c.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	c.add_child(cs)
+	c.position = pos
+	add_child(c)
+	c.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC   # it moves with us
+	_parts.append(c)
+	return c
+
+
+func _build() -> void:
+	# Forward is -Z (Godot convention), matching _face().
+	_chassis = _part(Vector3(1.7, 0.45, 3.8), Vector3(0, 0.6, 0), Palette.ARMY_PANTS, 6.0, 1.3)
+	_chassis.lost.connect(_on_chassis_lost)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.25, 1.25]:
+			var w := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.38
+			cm.bottom_radius = 0.38
+			cm.height = 0.3
+			cm.radial_segments = 10
+			w.mesh = cm
+			w.rotation_degrees = Vector3(0, 0, 90)
+			w.position = Vector3(sx * 0.85, -0.22, sz)
+			w.material_override = Palette.mat(Palette.GLASS)
+			_chassis.add_child(w)
+	var cab := _part(Vector3(1.6, 0.95, 1.3), Vector3(0, 1.3, -1.15), Palette.ARMY, 3.0, 0.8)
+	var glass := MeshInstance3D.new()
+	var gb := BoxMesh.new()
+	gb.size = Vector3(1.3, 0.4, 0.06)
+	glass.mesh = gb
+	glass.position = Vector3(0, 0.15, -0.68)
+	glass.material_override = Palette.mat(Palette.GLASS)
+	cab.add_child(glass)
+	_part(Vector3(1.6, 1.0, 2.2), Vector3(0, 1.33, 0.7), Palette.HELMET, 2.5, 0.6)
+
+
+func _grid() -> FireGrid:
+	if _fire_grid == null or not is_instance_valid(_fire_grid):
+		_fire_grid = get_tree().get_first_node_in_group("fire_grid") as FireGrid
+	return _fire_grid
+
+
+func _face(dir: Vector3) -> void:
+	dir.y = 0.0
+	if dir.length() < 0.01:
+		return
+	_heading = dir.normalized()
+	rotation.y = atan2(-_heading.x, -_heading.z)
+
+
+func _add_flank_cover() -> void:
+	_remove_flank_cover()
+	if _cover == null or _chassis == null:
+		return
+	var right := Vector3(-_heading.z, 0, _heading.x)
+	for s in [-1.0, 1.0]:
+		for f in [-1.0, 1.0]:
+			var p := global_position + right * (s * 1.6) + _heading * (f * 1.0)
+			_flank_cover.append(_cover.add(p, _chassis))
+
+
+func _remove_flank_cover() -> void:
+	if _cover:
+		for p in _flank_cover:
+			_cover.remove(p)
+	_flank_cover.clear()
+
+
+## A blast near a moving truck: stop and unload.
+func on_blast(pos: Vector3) -> void:
+	if _dead or state != State.DRIVE:
+		return
+	if pos.distance_to(global_position) < 12.0:
+		_unload(randf_range(15.0, 25.0))
+
+
+func _unload(hold: float) -> void:
+	state = State.PARKED
+	_t = hold
+	if squad and is_instance_valid(squad):
+		squad.deploy_at(global_position, _heading)
+	_add_flank_cover()
+
+
+func _board() -> void:
+	state = State.BOARDING
+	_t = BOARD_TIMEOUT
+	_remove_flank_cover()
+	if squad and is_instance_valid(squad):
+		squad.board(self)
+
+
+func _depart() -> void:
+	if squad and is_instance_valid(squad):
+		squad.mount_into(self)
+	state = State.DRIVE
+	_target = far_pos if global_position.distance_to(far_pos) > global_position.distance_to(park_pos) else park_pos
+	_face(_target - global_position)
+
+
+func _process(dt: float) -> void:
+	if _dead:
+		return
+	var squad_ok := squad != null and is_instance_valid(squad)
+	match state:
+		State.PARKED:
+			_t -= dt
+			if _t <= 0.0:
+				if squad_ok:
+					_board()
+				else:
+					_depart()
+		State.BOARDING:
+			_t -= dt
+			if not squad_ok or squad.all_within(global_position, 1.8) or _t <= 0.0:
+				_depart()
+		State.DRIVE:
+			var d := _target - global_position
+			d.y = 0.0
+			var dist := d.length()
+			if dist < 0.3:
+				_unload(randf_range(20.0, 40.0))
+				return
+			global_position += d / dist * minf(SPEED * dt, dist)
+			var g := _grid()
+			if g:
+				global_position.y = g.height_at(global_position)
+
+
+func _on_chassis_lost(_c: Chunk) -> void:
+	if _dead:
+		return
+	_dead = true
+	_remove_flank_cover()
+	if squad and is_instance_valid(squad):
+		squad.eject(global_position)
+	for c in _parts:
+		if is_instance_valid(c) and not c.released:
+			c.shatter(global_position + Vector3(0, -0.5, 0), 1.2)
+	Game.add(400, true, global_position + Vector3(0, 1.5, 0))
+	# Fuel tank: a beat later, so the chassis is already flying.
+	get_tree().create_timer(0.3, true, false, true).timeout.connect(func() -> void:
+		if is_inside_tree():
+			detonated.emit(global_position + Vector3(0, 0.4, 0), 4.0, 1.2))
+	get_tree().create_timer(16.0).timeout.connect(queue_free)

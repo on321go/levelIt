@@ -6,6 +6,8 @@ extends RigidBody3D
 
 enum Kind { PILLAR, WALL, SLAB, ROOF, DECOR }
 
+signal lost(chunk: Chunk)   # shattered or burnt through (owners other than Building listen)
+
 var kind: Kind = Kind.WALL
 var building: Building = null
 var floor_idx := 0
@@ -73,6 +75,7 @@ func shatter(from: Vector3, power: float) -> void:
 	if building:
 		building.on_chunk_lost(self)
 		building = null
+	lost.emit(self)
 	Game.add(10)
 
 
@@ -142,6 +145,7 @@ func _burn_through() -> void:
 	if building:
 		building.on_chunk_lost(self)
 		building = null
+	lost.emit(self)
 	Game.add(10)
 
 

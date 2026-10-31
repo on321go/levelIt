@@ -169,7 +169,7 @@ func _regenerate(new_seed: int) -> void:
 		if b is Building:
 			b.collapsed.connect(_on_building_collapsed)
 	for bar in get_tree().get_nodes_in_group("barrels"):
-		if bar is Barrel:
+		if bar is Barrel or bar is Vehicle:
 			bar.detonated.connect(_on_barrel)
 	hvt = stats.get("hvt") as Hvt
 	if hvt:
@@ -475,6 +475,8 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 			sol.panic(pos)
 	for n in get_tree().get_nodes_in_group("squads"):
 		(n as Squad).on_blast(pos, radius)
+	for n in get_tree().get_nodes_in_group("vehicles"):
+		(n as Vehicle).on_blast(pos)
 
 	fire_grid.ignite(pos, radius * 0.35)
 

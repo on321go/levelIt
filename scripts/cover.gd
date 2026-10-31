@@ -36,6 +36,10 @@ func add(pos: Vector3, owner: Chunk = null, capacity := 1) -> CoverPoint:
 	return p
 
 
+func remove(p: CoverPoint) -> void:
+	points.erase(p)
+
+
 ## Best free point for `filter`: a Callable(point) -> float score, higher wins;
 ## return -INF to reject.
 func best(filter: Callable) -> CoverPoint:

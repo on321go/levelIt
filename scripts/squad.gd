@@ -7,7 +7,7 @@ extends Node
 ## The compound squad switches to ESCORT when the HVT evacuates and rings him,
 ## two men on the scope-camera side so bodyguards eat sniper rounds.
 
-enum State { HOLD, ADVANCE, FALLBACK, SCATTER, ESCORT }
+enum State { HOLD, ADVANCE, FALLBACK, SCATTER, ESCORT, BOARDING, MOUNTED }
 
 const RING: Array[Vector3] = [
 	Vector3(1.0, 0, 0.9), Vector3(-1.0, 0, 0.9), Vector3(1.3, 0, -0.6),
@@ -20,6 +20,7 @@ var anchor := Vector3.ZERO
 var compound := Vector3.ZERO
 var escort_target: Hvt = null
 var base := Vector3.INF          # patrol around this (base squads); INF = stay put
+var vehicle: Vehicle = null      # transport, if any
 
 var _claims: Dictionary = {}          # Soldier -> CoverRegistry.CoverPoint
 var _blast_times: Array[float] = []
@@ -98,12 +99,68 @@ func _ring_slot(i: int) -> Vector3:
 	return Vector3(cos(a), 0, sin(a)) * r
 
 
+# ---------------------------------------------------------------- transport
+
+func all_within(pos: Vector3, r: float) -> bool:
+	for m in _alive():
+		var d := m.global_position - pos
+		d.y = 0.0
+		if d.length() > r:
+			return false
+	return true
+
+
+## Unload around `pos`: men appear either side of the truck, then take cover.
+func deploy_at(pos: Vector3, heading: Vector3) -> void:
+	var right := Vector3(-heading.z, 0, heading.x)
+	var i := 0
+	for m in _alive():
+		var side := 1.0 if i % 2 == 0 else -1.0
+		@warning_ignore("integer_division")
+		var along := float(i / 2) * 0.8 - 1.2
+		m.set_mounted(false, pos + right * side * 1.5 + heading * along)
+		i += 1
+	anchor = pos
+	state = State.HOLD
+	_hold_t = 999.0   # the truck decides when we move
+	_assign()
+
+
+## Run back to the truck.
+func board(v: Vehicle) -> void:
+	_release_claims()
+	state = State.BOARDING
+	var i := 0
+	for m in _alive():
+		m.assign(v.global_position + Vector3(randf_range(-0.6, 0.6), 0, randf_range(-0.6, 0.6)), Vector3.INF, true)
+		i += 1
+
+
+func mount_into(_v: Vehicle) -> void:
+	_release_claims()
+	state = State.MOUNTED
+	for m in _alive():
+		m.set_mounted(true)
+
+
+## Truck destroyed with us inside: everyone out, the hard way.
+func eject(from: Vector3) -> void:
+	_release_claims()
+	state = State.SCATTER
+	_scatter_t = 4.0
+	for m in _alive():
+		var a := randf() * TAU
+		m.set_mounted(false, from + Vector3(cos(a), 0, sin(a)) * 0.8)
+		m.knock(Vector3(cos(a), 0, sin(a)) * randf_range(6.0, 10.0) + Vector3.UP * randf_range(8.0, 12.0))
+	vehicle = null
+
+
 ## Called by Main.explode for every blast.
 func on_blast(pos: Vector3, _radius: float) -> void:
 	var t := _now()
 	_last_blast = pos
 	_last_blast_t = t
-	if state == State.ESCORT:
+	if state in [State.ESCORT, State.MOUNTED, State.BOARDING]:
 		return
 	if pos.distance_to(anchor) > 14.0:
 		return
@@ -180,6 +237,8 @@ func _process(dt: float) -> void:
 		_escort(dt, alive)
 		return
 	match state:
+		State.MOUNTED, State.BOARDING:
+			pass   # the Vehicle drives these
 		State.ESCORT:
 			# HVT resolved: hold where we stand.
 			anchor = alive[0].global_position
