@@ -182,6 +182,9 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	_assign_patrol_dirs(trucks, roads)
 	if with_tankers:
 		_convoy(world, cover, roads, 3)
+	var n_pipes: int = mission.get("pipelines", 0)
+	if n_pipes > 0:
+		_pipelines(world, roads, n_pipes, stats)
 	for h in hvts:
 		var hp := h.compound.global_position
 		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
@@ -217,6 +220,25 @@ static func _convoy(world: Node3D, cover: CoverRegistry, roads: RoadNet, n: int)
 		tankers.append(v)
 	for v in tankers:
 		v.convoy = tankers
+
+
+## Fuel pipelines along road edges (never the convoy's road), end to end.
+static func _pipelines(world: Node3D, roads: RoadNet, n: int, stats: Dictionary) -> void:
+	var lines: Array[Array] = []   # [x_road: bool, line: float]
+	for i in range(1, roads.xs.size()):
+		lines.append([true, roads.xs[i]])
+	for rz in roads.zs:
+		lines.append([false, rz])
+	var off := ROAD_W * 0.5 + 0.95   # just past the sidewalk, inside the lot fringe
+	var r := roads.reach + 4.0
+	for k in mini(n, lines.size()):
+		var x_road: bool = lines[k][0]
+		var line: float = lines[k][1]
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var a := Vector3(line + side * off, 0, -r) if x_road else Vector3(-r, 0, line + side * off)
+		var b := Vector3(line + side * off, 0, r) if x_road else Vector3(r, 0, line + side * off)
+		var toward := Vector3(-side, 0, 0) if x_road else Vector3(0, 0, -side)
+		Pipeline.create(world, a, b, toward, stats)
 
 
 ## Trucks sharing a road patrol away from each other: the one with the lowest
