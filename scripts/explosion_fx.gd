@@ -1,7 +1,7 @@
 class_name ExplosionFX
 extends Node3D
-## One-shot blast visuals: smoke/fire burst, a flash light, and a scorch disc
-## that stays on the ground for a while.
+## One-shot blast visuals: fireball, lingering smoke column and a flash light.
+## The lasting mark on the ground is the terrain crater (FireGrid.crater).
 
 static var _fire_mat: ParticleProcessMaterial = null
 static var _smoke_mat: ParticleProcessMaterial = null
@@ -132,22 +132,9 @@ func _build(radius: float) -> void:
 	l.position.y = 1.0
 	add_child(l)
 
-	var disc := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = radius * 0.6
-	cm.bottom_radius = radius * 0.6
-	cm.height = 0.03
-	cm.radial_segments = 24
-	cm.rings = 1
-	disc.mesh = cm
-	disc.material_override = Palette.mat(Palette.SCORCH)
-	disc.position.y = 0.03
-	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(disc)
-
 	var tw := create_tween()
 	tw.tween_property(l, "light_energy", 0.0, 0.35)
 	tw.tween_callback(l.queue_free)
 	get_tree().create_timer(1.5).timeout.connect(fire.queue_free)
 	get_tree().create_timer(smoke.lifetime + 1.0).timeout.connect(smoke.queue_free)
-	get_tree().create_timer(45.0).timeout.connect(queue_free)
+	get_tree().create_timer(smoke.lifetime + 1.5).timeout.connect(queue_free)

@@ -1,16 +1,18 @@
 class_name FireGrid
 extends Node3D
 ## Ground as a cellular automaton. Each tile has fuel; burning tiles consume it
-## and spread to 4-neighbours with a wind bias. The tiles are also the visible
-## ground (one MultiMesh, per-instance colour), so grass → fire → char is just
-## a colour write. Buildings, trees and barrels poll `is_burning_at` on their
-## own tile; burning debris that lands calls `ignite`.
+## and spread to 4-neighbours with a wind bias. Tile colours are painted onto
+## the terrain, so grass → fire → char is just a colour write. Buildings, trees and barrels poll `is_burning_at` on their
+## own tile; burning debris that lands calls `ignite`. The visible ground is
+## the owned `Terrain` heightmap; every colour write goes through it, and
+## blasts call `crater` to dig into it.
 
 signal ignited(pos: Vector3)
 
 const TICK := 0.4
 const SPREAD := 0.09
 const BURN_RATE := 0.1
+const PLAY_HALF := 42.0  # beyond this the terrain ramps down to the outer plane
 const NEIGHBOURS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
 var size := 40
@@ -25,8 +27,8 @@ var base_color := PackedColorArray()
 var burning_set: Dictionary = {}
 var tiles_burnt := 0
 var fire_pool: FirePool = null
+var terrain: Terrain = null
 
-var _mm: MultiMesh
 var _acc := 0.0
 
 
@@ -52,18 +54,10 @@ func setup(n: int, t: float, rng: RandomNumberGenerator) -> void:
 	noise2.seed = rng.randi()
 	noise2.frequency = 0.035
 
-	_mm = MultiMesh.new()
-	_mm.transform_format = MultiMesh.TRANSFORM_3D
-	_mm.use_colors = true
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(t, t)
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 1.0
-	m.metallic_specular = 0.0
-	pm.material = m
-	_mm.mesh = pm
-	_mm.instance_count = count
+	terrain = Terrain.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	terrain.setup(n, t, rng, PLAY_HALF)
 
 	for i in count:
 		var x := i % n
@@ -78,14 +72,8 @@ func setup(n: int, t: float, rng: RandomNumberGenerator) -> void:
 		base_color[i] = c
 		fuel[i] = f
 		heat[i] = 0.0
-		_mm.set_instance_transform(i, Transform3D(Basis(), tile_center(x, z)))
-		_mm.set_instance_color(i, c)
-
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = _mm
-	mmi.position.y = 0.01
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mmi)
+		terrain.set_tile_color(x, z, c)
+	terrain.build()
 
 
 func tile_center(x: int, z: int) -> Vector3:
@@ -111,7 +99,42 @@ func clear_fuel_rect(center: Vector3, half: Vector2, color: Color) -> void:
 		if absf(c.x - center.x) <= half.x and absf(c.z - center.z) <= half.y:
 			fuel[i] = 0.0
 			base_color[i] = color
-			_mm.set_instance_color(i, color)
+	terrain.paint_rect(center, half, color)
+
+
+func _paint(i: int, c: Color) -> void:
+	@warning_ignore("integer_division")
+	terrain.set_tile_color(i % size, i / size, c)
+
+
+func height_at(p: Vector3) -> float:
+	return terrain.height_at(p)
+
+
+## Blast of radius `blast_r` hit the ground: dig a crater sized by intensity
+## (drone scuff → Hellfire bowl → Tomahawk pit with a rim) and turn the tiles
+## underneath to dirt. Fuel is halved, not cleared, so blasts still seed fire.
+func crater(p: Vector3, blast_r: float) -> void:
+	var r := blast_r * 0.72
+	var depth := clampf(0.26 * blast_r - 0.38, 0.08, 1.6)
+	var rim := depth * 0.25 if depth >= 0.3 else 0.0
+	terrain.crater(p, r, depth, rim)
+	if depth < 0.3:
+		return
+	var r2 := r * r * 0.8
+	var x0 := clampi(int(floor((p.x - origin.x - r) / tile)), 0, size - 1)
+	var x1 := clampi(int(floor((p.x - origin.x + r) / tile)), 0, size - 1)
+	var z0 := clampi(int(floor((p.z - origin.z - r) / tile)), 0, size - 1)
+	var z1 := clampi(int(floor((p.z - origin.z + r) / tile)), 0, size - 1)
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1):
+			var c := tile_center(x, z)
+			var dx := c.x - p.x
+			var dz := c.z - p.z
+			if dx * dx + dz * dz <= r2:
+				var i := z * size + x
+				base_color[i] = Palette.DIRT.darkened(0.1)
+				fuel[i] = minf(fuel[i], 0.5)
 
 
 func add_fuel(p: Vector3, amt: float) -> void:
@@ -176,8 +199,9 @@ func _light(i: int) -> void:
 	burning[i] = 1
 	heat[i] = 1.0
 	burning_set[i] = true
-	_mm.set_instance_color(i, Palette.FIRE)
+	_paint(i, Palette.FIRE)
 	var c := _center_of(i)
+	c.y = terrain.height_at(c)
 	if fire_pool:
 		fire_pool.claim(i, c + Vector3(0, 0.1, 0))
 	Game.add(5)
@@ -193,10 +217,10 @@ func _put_out(i: int, consumed: bool) -> void:
 		burnt[i] = 1
 		tiles_burnt += 1
 		fuel[i] = 0.0
-		_mm.set_instance_color(i, Palette.CHAR.lerp(Palette.DIRT, 0.35))
+		_paint(i, Palette.CHAR.lerp(Palette.DIRT, 0.35))
 	else:
 		fuel[i] *= 0.35
-		_mm.set_instance_color(i, base_color[i].darkened(0.3))
+		_paint(i, base_color[i].darkened(0.3))
 
 
 func _process(dt: float) -> void:

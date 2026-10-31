@@ -10,6 +10,7 @@ const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
 
 const WORLD := 80.0
+const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
 const PITCH := 30.0
 const YAW := 45.0
 const CAM_DIST := 120.0
@@ -118,19 +119,21 @@ func _setup_camera() -> void:
 
 
 func _setup_ground() -> void:
+	# Outer plane below the terrain heightmap (which ramps down to meet it);
+	# also the safety net for debris flung off the map.
 	var ground := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(400, 2, 400)
 	cs.shape = bs
-	cs.position.y = -1.0
+	cs.position.y = OUTER_Y - 1.0
 	ground.add_child(cs)
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(400, 400)
 	mi.mesh = pm
-	mi.material_override = Palette.mat(Palette.LAND)
-	mi.position.y = -0.02
+	mi.material_override = Palette.mat(Palette.LAND.darkened(0.08))
+	mi.position.y = OUTER_Y
 	ground.add_child(mi)
 	add_child(ground)
 
@@ -148,7 +151,7 @@ func _regenerate(new_seed: int) -> void:
 	fire_grid = FireGrid.new()
 	world.add_child(fire_grid)
 	fire_grid.fire_pool = fire_pool
-	fire_grid.setup(54, 1.5, rng)
+	fire_grid.setup(64, 1.5, rng)  # 96 m: 80 m play area + ramp to the outer plane
 	fire_grid.ignited.connect(_on_tile_ignited)
 
 	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD)
@@ -393,6 +396,7 @@ func _impact(missile: Node, marker: Node, pos: Vector3, radius: float, power: fl
 
 func explode(pos: Vector3, radius: float, power: float) -> void:
 	ExplosionFX.spawn(self, pos, radius)
+	fire_grid.crater(pos, radius)
 	Sfx.play("boom_big" if radius >= 5.0 else "boom", 0.0 if radius >= 5.0 else -3.0, 0.15)
 	shake = maxf(shake, radius * 0.07)
 

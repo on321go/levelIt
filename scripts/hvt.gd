@@ -23,6 +23,7 @@ var is_exposed := false
 var _target := Vector3.ZERO
 var _t := 0.0
 var _visual: Node3D = null
+var _fire_grid: FireGrid = null
 
 
 static func create(pos: Vector3, b: Building, pad: Helipad) -> Hvt:
@@ -182,6 +183,12 @@ func _physics_process(dt: float) -> void:
 				_board()
 
 
+func _grid() -> FireGrid:
+	if _fire_grid == null or not is_instance_valid(_fire_grid):
+		_fire_grid = get_tree().get_first_node_in_group("fire_grid") as FireGrid
+	return _fire_grid
+
+
 func _outside_compound() -> bool:
 	var d := global_position - compound.global_position
 	var he := compound.half_extents + Vector2(0.6, 0.6)
@@ -201,6 +208,9 @@ func _step(dt: float, speed: float) -> void:
 	if dist < 0.02:
 		return
 	global_position += d / dist * minf(speed * dt, dist)
+	var g := _grid()
+	if g:
+		global_position.y = g.height_at(global_position)
 	_visual.rotation.y = atan2(-d.x, -d.z)
 	_visual.position.y = absf(sin(Time.get_ticks_msec() * 0.012 * (speed / WALK))) * 0.06
 

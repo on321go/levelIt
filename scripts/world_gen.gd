@@ -52,10 +52,10 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			if station_done and not stats.has("compound") and stats["buildings"] >= 2:
 				stats["compound"] = lot
 		elif r < 0.72:
-			_grove(world, rng, lot, rng.randi_range(5, 9))
+			_grove(world, rng, fg, lot, rng.randi_range(5, 9))
 		elif r < 0.84 and depots < 3:
 			depots += 1
-			_depot(world, rng, lot, stats)
+			_depot(world, rng, fg, lot, stats)
 		else:
 			open_lots.append(lot)
 	# Landing zone: the open lot nearest the compound (but not adjacent), kept clear.
@@ -72,8 +72,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			lz = open_lots[0]
 	for lot in open_lots:
 		if lot != lz:
-			_grove(world, rng, lot, rng.randi_range(1, 3))
-	_place_hvt(world, rng, stats, lz)
+			_grove(world, rng, fg, lot, rng.randi_range(1, 3))
+	_place_hvt(world, rng, fg, stats, lz)
 	return stats
 
 
@@ -90,15 +90,12 @@ static func _lot_center(center: Vector3, road_xs: Array[float], road_zs: Array[f
 
 
 static func _road(world: Node3D, fg: FireGrid, center: Vector3, size: Vector3, along_z: bool) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(size.x, 0.04, size.z)
-	mi.mesh = bm
-	mi.material_override = Palette.mat(Palette.ROAD)
-	mi.position = center + Vector3(0, 0.02, 0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	world.add_child(mi)
-	fg.clear_fuel_rect(center, Vector2(size.x * 0.5 + 0.7, size.z * 0.5 + 0.7), Palette.SIDEWALK)
+	# Roads are painted onto the terrain (flattened), not a floating box, so a
+	# strike on a road craters the road.
+	var half := Vector2(size.x * 0.5, size.z * 0.5)
+	fg.terrain.flatten_rect(center, half + Vector2(0.7, 0.7))
+	fg.clear_fuel_rect(center, half + Vector2(0.7, 0.7), Palette.SIDEWALK)
+	fg.terrain.paint_rect(center, half, Palette.ROAD)
 
 	var length := size.z if along_z else size.x
 	var n := int(length / 3.0)
@@ -204,6 +201,7 @@ static func _house(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot:
 	var wall_c: Color = Palette.pick(Palette.WALLS, rng)
 	var roof_c: Color = Color("C9273A") if station else Palette.pick(Palette.ROOFS, rng)
 
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
 	var b := Building.new()
 	b.position = lot
 	b.half_extents = Vector2(w, d) * 0.5
@@ -299,7 +297,7 @@ static func _hedge(world: Node3D, lot: Vector3, yard: float) -> void:
 			_prop(world, Vector3(0.6, h, seg), lot + Vector3(s * yard, h * 0.5, half * seg * 0.5), Palette.HEDGE, 1.0, 0.5)
 
 
-static func _tree(world: Node3D, rng: RandomNumberGenerator, pos: Vector3) -> void:
+static func _tree(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, pos: Vector3) -> void:
 	var c := Chunk.new()
 	c.kind = Chunk.Kind.DECOR
 	c.mass = 1.5
@@ -346,17 +344,19 @@ static func _tree(world: Node3D, rng: RandomNumberGenerator, pos: Vector3) -> vo
 	cs.shape = shape
 	cs.position.y = h * 0.5
 	c.add_child(cs)
+	pos.y = fg.height_at(pos)
 	c.position = pos
 	c.add_to_group("trees")
 	world.add_child(c)
 
 
-static func _grove(world: Node3D, rng: RandomNumberGenerator, lot: Vector3, n: int) -> void:
+static func _grove(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot: Vector3, n: int) -> void:
 	for i in n:
-		_tree(world, rng, lot + Vector3(rng.randf_range(-4.0, 4.0), 0, rng.randf_range(-4.0, 4.0)))
+		_tree(world, rng, fg, lot + Vector3(rng.randf_range(-4.0, 4.0), 0, rng.randf_range(-4.0, 4.0)))
 
 
-static func _depot(world: Node3D, rng: RandomNumberGenerator, lot: Vector3, stats: Dictionary) -> void:
+static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, lot: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
 	var n := rng.randi_range(4, 6)
 	for i in n:
 		@warning_ignore("integer_division")
@@ -378,9 +378,10 @@ static func _depot(world: Node3D, rng: RandomNumberGenerator, lot: Vector3, stat
 		world.add_child(AaTurret.create(lot + Vector3(cos(ang), 0, sin(ang)) * 4.6))
 
 
-static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, stats: Dictionary, lz: Vector3) -> void:
+static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, lz: Vector3) -> void:
 	if not stats.has("compound") or lz == Vector3.INF:
 		return
+	fg.terrain.flatten_rect(lz, Vector2(CELL, CELL) * 0.49)
 	var lot: Vector3 = stats["compound"]
 	var compound: Building = null
 	for n in world.get_tree().get_nodes_in_group("buildings"):
