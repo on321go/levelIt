@@ -8,11 +8,13 @@ signal landed
 signal destroyed
 
 var hp := 2.0
+var kill_score := 800
 var ready_to_board := false
 var is_destroyed := false
 
 var _rotor: MeshInstance3D
 var _tail_rotor: MeshInstance3D
+var _hull: Array[MeshInstance3D] = []   # body + tail, for recolouring subclasses
 var _spin := 40.0
 var _tw: Tween
 var _loop: AudioStreamPlayer = null
@@ -40,6 +42,7 @@ func _build() -> void:
 	body.position.y = 0.9
 	body.material_override = Palette.mat(Palette.CHAR)
 	add_child(body)
+	_hull.append(body)
 	var glass := MeshInstance3D.new()
 	var gb := BoxMesh.new()
 	gb.size = Vector3(1.4, 0.7, 0.6)
@@ -54,7 +57,8 @@ func _build() -> void:
 	tail.position = Vector3(0, 1.1, 3.0)
 	tail.material_override = Palette.mat(Palette.CHAR)
 	add_child(tail)
-	for sx in [-1.0, 1.0]:
+	_hull.append(tail)
+	for sx: float in [-1.0, 1.0]:
 		var skid := MeshInstance3D.new()
 		var sb := BoxMesh.new()
 		sb.size = Vector3(0.1, 0.1, 3.0)
@@ -151,7 +155,7 @@ func destroy(from: Vector3, power: float) -> void:
 	if f:
 		add_child(f)
 		f.position.y = 1.4
-	Game.add(800, true, global_position + Vector3(0, 2, 0))
+	Game.add(kill_score, true, global_position + Vector3(0, 2, 0))
 	Sfx.play("boom_big", -2.0)
 	if _loop:
 		_loop.queue_free()

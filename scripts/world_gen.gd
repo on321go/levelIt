@@ -470,6 +470,10 @@ static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid,
 	var cx := -1.0 if lot.x > 0.0 else 1.0
 	var cz := -1.0 if lot.z > 0.0 else 1.0
 	world.add_child(AaTurret.create(lot + Vector3(cx * 3.6, 0, cz * 3.6)))
+	# Patrol gunship: AA in the sky, circling the compound. Hellfire or sniper kill.
+	var gun := Gunship.create_patrol(lot)
+	world.add_child(gun)
+	stats["gunship"] = gun
 	var pad := Helipad.create(lz)
 	world.add_child(pad)
 	var hvt := Hvt.create(lot, compound, pad)

@@ -336,6 +336,9 @@ func _fire_at(screen: Vector2) -> void:
 		return
 	if cooldown > 0.0:
 		return
+	# Tapping the patrol gunship itself aims the strike at where it will be
+	# when the missile arrives: an airburst, the only way ordnance reaches it.
+	var gun := _pick_gunship(screen)
 	match weapon:
 		Weapon.HELLFIRE:
 			if not Game.spend_tokens(Game.HELLFIRE_COST):
@@ -343,14 +346,28 @@ func _fire_at(screen: Vector2) -> void:
 				return
 			cooldown_total = 0.9
 			cooldown = cooldown_total
-			_missile(p, 0.4, 3.5, 1.0, 0.25)
+			_missile(gun.predict(0.4) if gun else p, 0.4, 3.5, 1.0, 0.25)
 		Weapon.TOMAHAWK:
 			if not Game.spend_tokens(Game.TOMAHAWK_COST):
 				hud.toast("NEED %d TOKENS" % Game.TOMAHAWK_COST, Color("E8473A"))
 				return
 			cooldown_total = 1.6
 			cooldown = cooldown_total
-			_missile(p, 1.3, 7.0, 1.9, 0.5)
+			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0, 1.9, 0.5)
+
+
+func _pick_gunship(screen: Vector2) -> Gunship:
+	var o := cam.project_ray_origin(screen)
+	var d := cam.project_ray_normal(screen)
+	for n in get_tree().get_nodes_in_group("gunships"):
+		var g := n as Gunship
+		if g == null or g.is_destroyed:
+			continue
+		var gp := g.global_position + Vector3(0, 0.9, 0)
+		var t := (gp - o).dot(d)
+		if t > 0.0 and (o + d * t).distance_to(gp) < 2.2:
+			return g
+	return null
 
 
 func _edge_point_toward(p: Vector3) -> Vector3:
@@ -406,7 +423,9 @@ func _impact(missile: Node, marker: Node, pos: Vector3, radius: float, power: fl
 
 func explode(pos: Vector3, radius: float, power: float) -> void:
 	ExplosionFX.spawn(self, pos, radius)
-	fire_grid.crater(pos, radius)
+	var airburst := pos.y > 2.5
+	if not airburst:
+		fire_grid.crater(pos, radius)
 	Sfx.play("boom_big" if radius >= 5.0 else "boom", 0.0 if radius >= 5.0 else -3.0, 0.15)
 	shake = maxf(shake, radius * 0.07)
 
@@ -478,7 +497,8 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 	for n in get_tree().get_nodes_in_group("vehicles"):
 		(n as Vehicle).on_blast(pos)
 
-	fire_grid.ignite(pos, radius * 0.35)
+	if not airburst:
+		fire_grid.ignite(pos, radius * 0.35)
 
 
 # ---------------------------------------------------------------- events
@@ -582,7 +602,20 @@ func _sniper_shot(screen: Vector2) -> void:
 	var hit_pos := Vector3.INF
 	var hit := false
 	var guard: Soldier = null
-	if hvt and is_instance_valid(hvt) and not hvt.down:
+	var gunship: Gunship = null
+	# The patrol gunship is a legitimate target for the window: a round that
+	# passes within 0.9 m of its hull takes it down.
+	for n in get_tree().get_nodes_in_group("gunships"):
+		var g := n as Gunship
+		if g == null or g.is_destroyed:
+			continue
+		var gp := g.global_position + Vector3(0, 0.9, 0)
+		var gt := (gp - o).dot(d)
+		if gt > 0.0 and (o + d * gt).distance_to(gp) < 0.9:
+			gunship = g
+			hit_pos = gp
+			break
+	if gunship == null and hvt and is_instance_valid(hvt) and not hvt.down:
 		var tp := hvt.global_position + Vector3(0, 0.3, 0)
 		var t := (tp - o).dot(d)
 		var closest := o + d * t
@@ -597,7 +630,7 @@ func _sniper_shot(screen: Vector2) -> void:
 			else:
 				hit = true
 				hit_pos = tp
-	if not hit:
+	if not hit and gunship == null:
 		var q := PhysicsRayQueryParameters3D.create(o, o + d * 400.0)
 		var res := get_world_3d().direct_space_state.intersect_ray(q)
 		if res.has("position"):
@@ -607,7 +640,13 @@ func _sniper_shot(screen: Vector2) -> void:
 	_tracer(o, hit_pos)
 	Sfx.play("crack", 0.0, 0.1)
 	shake = maxf(shake, 0.25)
-	if guard:
+	if gunship:
+		gunship.destroy(o, 1.2)
+		hud.toast("GUNSHIP DOWN", Color("E8742F"))
+		if sniper_rounds <= 0:
+			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
+			_close_sniper_after(0.8)
+	elif guard:
 		var gd := d
 		gd.y = 0.0
 		guard.knock(gd.normalized() * 9.0 + Vector3.UP * 7.0)
