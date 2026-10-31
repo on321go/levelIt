@@ -443,7 +443,7 @@ func _build_scope(root: Control) -> void:
 	skip.pressed.connect(func() -> void: skip_requested.emit())
 	_scope.add_child(skip)
 
-	var hint := _label(_scope, "DRAG TO AIM · RELEASE TO FIRE", 24, Color(1, 1, 1, 0.8))
+	var hint := _label(_scope, "DRAG TO AIM · EDGES SWEEP · RELEASE TO FIRE", 24, Color(1, 1, 1, 0.8))
 	hint.anchor_left = 0.0
 	hint.anchor_right = 1.0
 	hint.anchor_top = 0.0

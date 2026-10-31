@@ -68,6 +68,8 @@ const SCOPE_WINDOW := 8.0        # paid scope (no HVT): shorter, and BOMBS just 
 const SCOPE_COST := 1
 var _scope_free := false         # scope opened by the SCOPE button, not an exposure
 var _scope_centre := Vector3.ZERO
+const SCOPE_EDGE := 0.22         # reticle in the outer fraction of the screen sweeps the view
+const SCOPE_SWEEP := 16.0        # m/s (real time) at the very edge
 var time_of_day := 0.32
 
 var _touches: Dictionary = {}
@@ -240,6 +242,8 @@ func _process(dt: float) -> void:
 		if _sniper_t >= SCOPE_WINDOW and not _sniper_closing:
 			hud.toast("SCOPE CLOSED", Color("E8A33A"))
 			_close_sniper_after(0.1)
+		if _aiming:
+			_sweep_scope(rdt)
 		scope_cam.global_position = scope_cam.global_position.lerp(_scope_centre + _scope_offset, minf(rdt * 4.0, 1.0))
 		_scope_look = _scope_look.lerp(_scope_centre, minf(rdt * 2.2, 1.0))
 		scope_cam.look_at(_scope_look, Vector3.UP)
@@ -626,6 +630,31 @@ func _check_mission_end() -> void:
 	get_tree().create_timer(2.2, true, false, true).timeout.connect(
 		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(),
 			String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""))
+
+
+## Reticle near a screen edge pans the scope that way, like sweeping a real one.
+func _sweep_scope(rdt: float) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var n := hud.crosshair_pos() / vp * 2.0 - Vector2.ONE   # -1..1
+	var push := Vector2.ZERO
+	for i in 2:
+		var a := absf(n[i])
+		if a > 1.0 - SCOPE_EDGE:
+			push[i] = signf(n[i]) * clampf((a - (1.0 - SCOPE_EDGE)) / SCOPE_EDGE, 0.0, 1.0)
+	if push == Vector2.ZERO:
+		return
+	var right := scope_cam.global_transform.basis.x
+	right.y = 0.0
+	right = right.normalized()
+	var fwd := -scope_cam.global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	# Screen up = further into the scene.
+	var v := (right * push.x - fwd * push.y) * SCOPE_SWEEP * rdt
+	_scope_centre += v
+	var lim := WORLD * 0.5
+	_scope_centre.x = clampf(_scope_centre.x, -lim, lim)
+	_scope_centre.z = clampf(_scope_centre.z, -lim, lim)
 
 
 ## Paid scope: bullet-time over the current view, no HVT required.
