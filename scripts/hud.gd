@@ -376,14 +376,15 @@ func _build_scope(root: Control) -> void:
 	_rounds.offset_bottom = -240
 	_rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var skip := _button("SKIP", Color("6E7462"))
-	skip.custom_minimum_size = Vector2(150, 64)
+	# Leaves the scope but keeps bullet-time: for when a roof is in the way.
+	var skip := _button("BOMBS", Color("E8742F"))
+	skip.custom_minimum_size = Vector2(190, 64)
 	skip.anchor_left = 0.5
 	skip.anchor_right = 0.5
 	skip.anchor_top = 1.0
 	skip.anchor_bottom = 1.0
-	skip.offset_left = -75
-	skip.offset_right = 75
+	skip.offset_left = -95
+	skip.offset_right = 95
 	skip.offset_top = -230
 	skip.offset_bottom = -166
 	skip.pressed.connect(func() -> void: skip_requested.emit())

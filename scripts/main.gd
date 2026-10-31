@@ -55,6 +55,7 @@ var hvts: Array[Hvt] = []
 var hvt_killed := 0
 var hvt_escaped := 0
 var _sniper_queue: Array[Hvt] = []
+var _bullet_time := false        # scope closed by BOMBS, slow-mo kept for the rest of the window
 var _scope_look := Vector3.ZERO
 var _scope_offset := Vector3.ZERO
 var _sniper_closing := false
@@ -192,6 +193,7 @@ func _regenerate(new_seed: int) -> void:
 	hud.hide_result()
 	if sniper_active:
 		_exit_sniper()
+	_end_bullet_time()
 	hud.set_seed(seed_value)
 	hud.set_wreckage(0.0)
 	cam_rig.position = Vector3.ZERO
@@ -218,6 +220,10 @@ func _process(dt: float) -> void:
 	cam.position = Vector3(0, 0, CAM_DIST) + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake
 	time_of_day = fmod(time_of_day + dt / DAY_LENGTH, 1.0)
 	_update_sun()
+	if _bullet_time:
+		_sniper_t += dt / maxf(Engine.time_scale, 0.01)
+		if _sniper_t >= SNIPER_WINDOW or hvt == null or not is_instance_valid(hvt) or hvt.down:
+			_end_bullet_time()
 	if sniper_active and hvt and is_instance_valid(hvt):
 		var rdt := dt / maxf(Engine.time_scale, 0.01)
 		_sniper_t += rdt
@@ -546,7 +552,7 @@ func _on_tile_ignited(pos: Vector3) -> void:
 func _on_hvt_exposed(h: Hvt) -> void:
 	if h.down:
 		return
-	if sniper_active:
+	if sniper_active:   # (not during bullet time: a fresh target reopens the scope)
 		# Another window is open; this one gets its turn when that closes.
 		if h != hvt and not h in _sniper_queue:
 			_sniper_queue.append(h)
@@ -560,12 +566,16 @@ func _on_hvt_escaped(h: Hvt) -> void:
 	hud.set_hvts(hvt_killed, hvt_escaped, hvts.size())
 	if sniper_active and h == hvt:
 		_exit_sniper()
+	elif _bullet_time and h == hvt:
+		_end_bullet_time()
 	_check_mission_end()
 
 
-func _on_hvt_killed(_h: Hvt) -> void:
+func _on_hvt_killed(h: Hvt) -> void:
 	hvt_killed += 1
 	hud.set_hvts(hvt_killed, hvt_escaped, hvts.size())
+	if _bullet_time and h == hvt:
+		_end_bullet_time()
 	_check_mission_end()
 
 
@@ -580,7 +590,9 @@ func _check_mission_end() -> void:
 
 
 func _enter_sniper(h: Hvt) -> void:
+	hvt = h
 	sniper_active = true
+	_bullet_time = false
 	_sniper_closing = false
 	_sniper_t = 0.0
 	sniper_rounds = SNIPER_ROUNDS
@@ -600,9 +612,30 @@ func _enter_sniper(h: Hvt) -> void:
 	hud.toast("TARGET EXPOSED", Color("7EC3D6"))
 
 
-func _exit_sniper() -> void:
+## Leave the scope. With `keep_slowmo` (the BOMBS button) bullet-time stays on
+## for what's left of the window so ordnance can finish the job instead.
+func _exit_sniper(keep_slowmo := false) -> void:
 	sniper_active = false
-	# A second HVT exposed itself while the scope was busy: open on him next.
+	cam.current = true
+	hud.show_scope(false)
+	if keep_slowmo and hvt and is_instance_valid(hvt) and not hvt.down and _sniper_t < SNIPER_WINDOW:
+		_bullet_time = true
+		hud.toast("BULLET TIME — BOMB HIM", Color("E8A33A"))
+		return
+	Engine.time_scale = 1.0
+	_drain_sniper_queue()
+
+
+func _end_bullet_time() -> void:
+	if not _bullet_time:
+		return
+	_bullet_time = false
+	Engine.time_scale = 1.0
+	_drain_sniper_queue()
+
+
+## A second HVT exposed itself while the scope was busy: open on him next.
+func _drain_sniper_queue() -> void:
 	while not _sniper_queue.is_empty():
 		var nxt: Hvt = _sniper_queue.pop_front()
 		if is_instance_valid(nxt) and not nxt.down and nxt.is_exposed \
@@ -611,9 +644,6 @@ func _exit_sniper() -> void:
 				if not sniper_active and is_instance_valid(nxt) and not nxt.down:
 					_enter_sniper(nxt))
 			break
-	Engine.time_scale = 1.0
-	cam.current = true
-	hud.show_scope(false)
 
 
 func _close_sniper_after(delay: float) -> void:
@@ -625,7 +655,7 @@ func _close_sniper_after(delay: float) -> void:
 
 func skip_sniper() -> void:
 	if sniper_active:
-		_exit_sniper()
+		_exit_sniper(true)
 
 
 func _sniper_shot(screen: Vector2) -> void:
