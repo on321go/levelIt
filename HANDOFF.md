@@ -21,7 +21,9 @@ Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below ar
 | Buildings | ✅ | Pre-fractured: 4 pillars + 4 walls + slab per floor, prism roof, chimney. Frozen `RigidBody3D` chunks; lose half ground pillars (or all but one wall) → full release. |
 | Terrain | ✅ | `terrain.gd`: vertex-coloured heightmap `ArrayMesh` (0.75 m quads, flat facets, sRGB vertex colours) + `HeightMapShape3D`, 96 m (64 tiles). Craters by blast radius: drone scuff ≈0.2 m, Hellfire ≈0.55 m, Tomahawk ≈1.45 m; rim only on open ground (never in flattened lots/roads). Dips-only undulation (≤6 cm); lots/roads/LZ flattened; ramps to the −2.05 m outer plane past 42 m. Roads are terrain paint. Verified in editor 2026-10-30. |
 | Fire | ✅ | Tile CA (64×64 @ 1.5 m) with wind; colours painted onto the terrain. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
-| Soldiers | ✅ | Infantry wander/panic/ragdoll; engineers chase & extinguish fires. Slim/avg/big body types, vibrant shirts. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). |
+| Soldiers | ✅ | Civilians (`INFANTRY`, coloured shirts) wander/panic/ragdoll; engineers chase & extinguish fires; `MILITARY` (olive, helmet) are squad members. Slim/avg/big body types. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). Walkers follow terrain height. |
+| Squads | 🧪 | `squad.gd` + `cover.gd`. Depot squads 4–6 at sandbags; up to 3 flagged **bases** (houses) with 10–15 men patrolling loops, each with an AA turret; 4-man escort at the compound. HOLD → ADVANCE toward a recent blast → FALLBACK (2 blasts/5 s near anchor; cover farther from blast, biased to compound) → SCATTER (no cover). ESCORT rings the HVT with 2 men on the camera side; a guard on the scope ray eats the round ("BODYGUARD"). Cover = sandbags, hedges, house corners, crater lips, truck flanks; dies with its chunk. Editor-verified; not on device. |
+| Trucks | 🧪 | `vehicle.gd`. One per base, parked on the nearest road with a 6-man detachment. PARKED (unload, 8–40 s) → BOARDING → DRIVE to the road's far end and back. Blast within 12 m of a moving truck = stop & unload. Chassis lost → riders ejected, parts fly, fuel detonates like a barrel (+1 token, chains). Flanks are cover while parked. Editor-verified. |
 | Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
 | Strikes | ✅ | Hellfire r 3.5 (1 token), Tomahawk r 7 (4 tokens). Tokens: 6 max, start 1, 1 per 1 200 pts, +1 per barrel. |
 | AA turrets | ✅ | 14 m dome, 0.6 s lock. 60% of depots + always one at compound. 1.2 hp (Hellfire kills). |
@@ -47,7 +49,10 @@ scripts/
   fire_grid.gd    ground tile cellular automaton; owns Terrain, paints it; crater(pos, r)
   terrain.gd      heightmap mesh + collider: set_tile_color/paint_rect/flatten_rect/crater/height_at
   fire_pool.gd    capped flame particles (pool for tiles, factory for attached)
-  soldier.gd      infantry/engineer FSM; create() builds the figure
+  soldier.gd      civilian/engineer/military FSM; FORM/HOLD driven by Squad; mounted flag
+  squad.gd        fire team FSM (HOLD/ADVANCE/FALLBACK/SCATTER/ESCORT/BOARDING/MOUNTED)
+  cover.gd        CoverRegistry (group "cover"): points owned by a Chunk or free (crater lips)
+  vehicle.gd      troop truck: kinematic Chunk parts on a driving Node3D; in group "barrels"
   barrel.gd       fused fuel barrel → Main.explode via signal
   aa_turret.gd    no-fly dome, locks & kills drones
   drone.gd        Dart kamikaze flight + shoot_down()
@@ -61,7 +66,9 @@ scripts/
 - Tap → `Main._fire_at` → weapon branch → `_missile` tween → `_impact` → `explode(pos, r, power)`.
 - `explode` first calls `fire_grid.crater(pos, radius)` (terrain dig + dirt paint + fuel halved), then does one `intersect_shape` sphere, then dispatches by type: Chunk damage/impulse, Soldier knock, Hvt (flush or kill), Heli/AA damage, Barrel hit. Then panic ring and `fire_grid.ignite`.
 - Anything that scores calls `Game.add(points, big, pos)`. `big=true` is the only thing that bumps the chain.
-- Objects find the fire grid via group `"fire_grid"`; Main finds things via groups `buildings`, `barrels`, `soldiers`, `drones`, `aa`, `hvt`, `heli`.
+- Objects find the fire grid via group `"fire_grid"`; Main finds things via groups `buildings`, `barrels` (Barrel **and** Vehicle: both emit `detonated`), `soldiers`, `squads`, `vehicles`, `drones`, `aa`, `hvt`, `heli`; squads find cover via `cover`.
+- `explode` → every Squad gets `on_blast` (suppression/attraction) and every Vehicle `on_blast` (stop & unload).
+- `Chunk.lost` signal fires on shatter/burn-through for owners that aren't a Building (Vehicle chassis).
 - New map = `Main._regenerate(seed)`: frees `world`, `Game.reset()`, rebuilds, reconnects signals.
 
 **Conventions**
@@ -89,6 +96,10 @@ scripts/
 - **Terrain undulation is dips-only inside the play area** (never above 0) so everything that is placed at y=0 stays grounded without per-object height sampling; lots and roads are flattened outright. Rolling bumps live only in the fringe outside 40 m.
 - **Roads are terrain paint, not geometry**, so strikes crater them. Dashes are still a floating MultiMesh (cosmetic).
 - **Crater fuel is halved, not cleared**, so a blast still seeds fire the way it did before.
+- **Military are green, civilians are shirts.** Readability: you need to find the army at a glance. Bases are flagged for the same reason.
+- **Blasts attract squads, repeated blasts repel them.** Gives the player a lever: one strike pulls a squad into the open, two in quick succession pushes them toward the compound (where the sniper window is).
+- **Vehicles must have a job in the earn/spend loop.** Truck = moving fuel + squad delivery. Planned: patrol gunship (AA in the sky, hunts drones; sniper can take it), fuel tanker (barrel on wheels, convoys chain), APC (armoured mobile cover, Hellfire-gated like AA), tank at the Military Base (shells the LZ so the heli can't land until it's dead). No vehicles that shoot the player — there's no player health.
+- **AA areas = where the vehicles are.** Bases and depots carry AA so trucks are Hellfire targets, not free drone kills.
 - **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
 
 ## 5. Known issues / tech debt
@@ -103,21 +114,28 @@ scripts/
 - Trackpad `InputEventMagnifyGesture` not firing in editor runs. Wheel works. Unimportant on device.
 - Fence/hedge props sometimes clip the LZ edge or a road corner.
 - Engineers extinguish from any direction including through walls (no LOS).
+- Squads/trucks not yet seen on device: ~60–80 soldiers now; if the readout dips, cap knocked ragdolls or lower base garrison size (`rng.randi_range(10, 15)` in `WorldGen.generate`).
+- Truck boarding teleports stragglers in after 12 s (`Vehicle.BOARD_TIMEOUT`); fine at speed, visible if you stare.
+- Truck route is one straight road, park ↔ far end. Doesn't avoid craters, other trucks, or the LZ; drives through debris (kinematic). Routing via the road grid is the obvious upgrade.
+- Escort ring faces the *current* camera; when the scope opens the ring re-faces within 0.3 s — the intended "level the guards first" play still works, but a very fast shot can beat the re-face.
+- Mounted squad members are hidden + collision off; a truck destroyed mid-drive ejects them at the wreck, not along the path.
 - `export_presets.cfg` icons are blank → Godot uses project icon with a warning. Need a real 1024² icon before TestFlight.
 
 ## 6. Next (ordered)
 
-1. **Terrain v2 on device** — editor-verified; check the iPhone perf readout (4096 shadow map, 65k-vert ground re-uploads during fires) and the crater feel per weapon (`FireGrid.crater`: `depth = 0.26·r − 0.38`, crater `r = 0.72·blast r`).
-2. **Military squads** — `squad.gd` + `cover.gd`. Squads of 4–6 tethered to cover points seeded from sandbags, vehicle flanks, building corners, hedges, craters. States HOLD / ADVANCE (with transport along roads) / FALLBACK (suppressed: 2 blasts in 5 s → next cover farther from blast, biased toward compound) / SCATTER (no cover → civilian panic). Cover points die with their chunk. **Escort squad** forms around the HVT during evacuation and blocks sniper LOS. Transport vehicle as frozen rigid body on a road path.
-3. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
-4. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
-5. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
-6. **Daily seed + best score** (`user://`). Cheap retention.
-7. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
-8. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
-9. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
-10. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
-11. **Perf pass** only if the device readout says so (see §5).
+1. **Device pass** — iPhone run of everything from 2026-10-30: terrain (4096 shadow map, ground re-uploads during fires), ~70 soldiers, trucks. Perf readout decides whether anything below gets a cap. Also judge Hellfire power (felt underpowered once damage became consistent) and crater feel per weapon.
+2. **Squad/truck tuning from play** — advance range (`Squad._advance_toward` 4–12 m), hold times (12–25 s), truck dwell (20–40 s) and speed (6.5), whether trucks should route past other bases (road-grid routing).
+3. **Patrol gunship** — circles the compound; shoots down drones in flight (AA in the sky); killable by a Hellfire on its hover point or a sniper round during the window. `heli.gd` already flies and is shootable — mostly a new behaviour + AA hook.
+4. **Recon pulse** — cheap 4th button (or long-press drone) that outlines HVT/AA/barrels/squads through roofs for 3 s. Needed before multi-HVT.
+5. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+6. **Mission ladder** — Suburbs (done) → Industrial (bunkers, pipelines, **fuel tanker convoys**, **APC** as armoured mobile cover, Hellfire-gated) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT, **tank** that shells the LZ until killed). Each is mostly a new `world_gen` recipe + 1–2 new prop/vehicle types built on `vehicle.gd`.
+7. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
+8. **Daily seed + best score** (`user://`). Cheap retention.
+9. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+10. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+11. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Trailer material; deliberately deprioritised.
+12. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
+13. **Perf pass** only if the device readout says so (see §5).
 
 ## 7. How to run / ship
 
@@ -127,6 +145,7 @@ scripts/
 
 ## 8. Session log
 
+- **2026-10-30 (late night)** — Squads (`squad.gd`, `cover.gd`): depot fire teams, 3 flagged bases with 10–15 green military patrolling, HVT escort that blocks sniper rounds; blasts attract/suppress. Troop trucks (`vehicle.gd`) ferrying detachments along roads, ejecting riders and detonating when killed; bases get AA. Vehicle roadmap (gunship → tanker/APC → tank) agreed and slotted into Next. Session closed with clean tree; nothing yet on device.
 - **2026-10-30 (night)** — Terrain v2 built and verified in editor: heightmap ground + craters, FireGrid paints through it, roads as paint, lots flattened, soldiers/HVT follow ground, scorch disc removed. Shakedown fixed: clockwise winding, sRGB vertex colours, hip-height walker origin, blast query excluding the heightfield (the real cause of "buildings don't collapse"). Sun made static; fire tuned down at chunk level.
 - **2026-10-30 (close)** — Replay cam deprioritised to #9. GDDs added to `docs/`. Session closed with clean tree.
 - **2026-10-30 (late)** — Smoke pass (soft sprites, fireball + column). Squads, Terrain v2/craters added to plan after on-device feedback.
