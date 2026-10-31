@@ -31,7 +31,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		_road(world, fg, Vector3(rx, 0, 0), Vector3(ROAD_W, 0, world_size), true)
 	for rz in road_zs:
 		_road(world, fg, Vector3(0, 0, rz), Vector3(world_size, 0, ROAD_W), false)
-	var roads := RoadNet.new(road_xs, road_zs, half - 6.0)
+	var roads := RoadNet.new(road_xs, road_zs, minf(half - 6.0, 30.0))
 	stats["roads"] = roads
 
 	var cells: Array[Vector2] = []
@@ -93,8 +93,6 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	# Bases: up to three houses (not the compound) each garrisoned by 10–15 men
 	# who patrol around it. A flag marks the base.
 	var bases := 0
-	var trucks: Array[Vehicle] = []
-	var motor_pools: Array[Vector3] = []
 	for lot in house_lots:
 		if bases >= 3:
 			break
@@ -106,16 +104,13 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		stats["soldiers"] = int(stats["soldiers"]) + bsq.members.size()
 		# Bases are AA areas: the turret covers the garrison and the motor pool.
 		world.add_child(AaTurret.create(lot + Vector3(-CELL * 0.42, 0, -CELL * 0.42)))
-		# Troop truck parked on the nearest road, ferrying a 6-man detachment
-		# between the bases' motor pools over the road grid.
+		# Troop truck parked on the nearest road (the motor pool), patrolling a
+		# 6-man detachment out along the road grid and back.
 		var ppos: Vector3 = roads.snap(lot)["pos"]
 		var det := Squad.create(world, cover, ppos, 6, cpos)
 		stats["soldiers"] = int(stats["soldiers"]) + det.members.size()
-		trucks.append(Vehicle.create(world, cover, ppos, roads, det))
-		motor_pools.append(ppos)
+		Vehicle.create(world, cover, ppos, roads, det)
 		bases += 1
-	for tr in trucks:
-		tr.stops = motor_pools
 	if stats.has("hvt"):
 		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
 		esc.escort_target = stats["hvt"] as Hvt

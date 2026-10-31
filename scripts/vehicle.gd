@@ -1,9 +1,10 @@
 class_name Vehicle
 extends Node3D
 ## Troop truck. Frozen-kinematic Chunks (chassis, cab, canopy) on a Node3D that
-## drives the road grid (RoadNet waypoints) between the bases' motor pools,
-## unloading its squad at each stop for a while. A blast near a moving truck
-## makes it stop and unload. Killing the chassis ejects the squad and blows the fuel tank
+## patrols from its base's motor pool: drives the road grid (RoadNet waypoints)
+## to a nearby patrol point, unloads its squad for a while, drives home, unloads
+## again. A blast near a moving truck makes it stop and unload. It stays on the
+## map until destroyed. Killing the chassis ejects the squad and blows the fuel tank
 ## (emits `detonated` like a barrel → Main.explode, +1 token).
 
 signal detonated(pos: Vector3, radius: float, power: float)
@@ -17,6 +18,7 @@ const FIRST_DWELL := Vector2(8.0, 20.0)     # parked at spawn before the first r
 const STOP_DWELL := Vector2(20.0, 40.0)     # parked at a destination
 const BLAST_DWELL := Vector2(15.0, 25.0)    # parked after a blast forced a stop
 const BLAST_STOP_R := 12.0                  # a blast this close stops a moving truck
+const PATROL_RANGE := Vector2(14.0, 22.0)   # how far from home a patrol point may be
 const WAYPOINT_R := 0.3
 # ---------------------------------------------------------------------------
 
@@ -24,7 +26,6 @@ var state: State = State.PARKED
 var squad: Squad = null
 var park_pos := Vector3.ZERO
 var roads: RoadNet = null
-var stops: Array[Vector3] = []   # every base's motor pool (shared list; WorldGen fills it)
 var _route: Array[Vector3] = []
 var _target := Vector3.ZERO
 var _heading := Vector3(0, 0, 1)
@@ -48,7 +49,7 @@ static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: Road
 	v.add_to_group("vehicles")
 	world.add_child(v)
 	v._build()
-	v._face(v._far_end() - park)
+	v._face(v._patrol_point() - park)
 	v.state = State.PARKED
 	v._t = randf_range(FIRST_DWELL.x, FIRST_DWELL.y)
 	sq.vehicle = v
@@ -165,28 +166,26 @@ func _board() -> void:
 		squad.board(self)
 
 
-## Far end of whichever road we're on, away from the map centre side we're on.
-func _far_end() -> Vector3:
+## A road point PATROL_RANGE away from home in a random direction, inside the grid.
+func _patrol_point() -> Vector3:
 	if roads == null:
-		return park_pos + Vector3(0, 0, 20.0)
-	var sn := roads.snap(global_position)
-	var p: Vector3 = sn["pos"]
-	if bool(sn["x_road"]):
-		p.z = roads.reach if global_position.z < 0.0 else -roads.reach
-	else:
-		p.x = roads.reach if global_position.x < 0.0 else -roads.reach
-	return p
+		return park_pos + Vector3(0, 0, PATROL_RANGE.y)
+	for _i in 6:
+		var a := randf() * TAU
+		var p := park_pos + Vector3(cos(a), 0, sin(a)) * randf_range(PATROL_RANGE.x, PATROL_RANGE.y)
+		p.x = clampf(p.x, -roads.reach, roads.reach)
+		p.z = clampf(p.z, -roads.reach, roads.reach)
+		var snapped: Vector3 = roads.snap(p)["pos"]
+		if snapped.distance_to(park_pos) >= PATROL_RANGE.x * 0.6:
+			return snapped
+	return park_pos
 
 
-## Next destination: another base's motor pool (random), else a road far end.
+## Out on patrol → home; at home → a new patrol point.
 func _pick_destination() -> Vector3:
-	var options: Array[Vector3] = []
-	for s in stops:
-		if s.distance_to(global_position) > 6.0:
-			options.append(s)
-	if options.is_empty() or randf() < 0.25:
-		return _far_end()
-	return options[randi() % options.size()]
+	if global_position.distance_to(park_pos) > 3.0:
+		return park_pos
+	return _patrol_point()
 
 
 func _depart() -> void:
