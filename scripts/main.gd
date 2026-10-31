@@ -568,7 +568,8 @@ func _strafe_hit(aim: Vector3, dir: Vector3) -> void:
 	var pos := aim
 	if rr.has("position"):
 		pos = rr["position"]
-	Sfx.play("crack", -11.0, 0.2)
+	if _gunrun_hits % 2 == 0:   # 14 SFX voices: don't let the cannon recycle a boom
+		Sfx.play("crack", -11.0, 0.2)
 	if _gunrun_hits % 3 == 1:
 		ExplosionFX.spawn(self, pos, 0.8)
 	if pos.y <= 2.5:
