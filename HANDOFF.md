@@ -1,0 +1,113 @@
+# Blow It Up — Handoff
+
+> Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs) plus this file; source of truth for behaviour is the code.
+
+**Last updated:** 2026-10-30 · **Project:** `~/blowitup` · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
+
+---
+
+## 1. One-paragraph pitch
+
+Top-down, flat-shaded low-poly "blow stuff up" sandbox in the Meadowvale City look. A seeded suburb full of fracturable houses, fuel depots, infantry and a fire brigade. The player is a special-ops controller with three tools — free Dart drones on recharging pips, Hellfire/Tomahawk strikes bought with Strike Tokens earned by causing destruction, and a bullet-time sniper shot that opens when a High-Value Target flees a damaged compound for a helicopter. AA turrets gate the drones; ordnance gates the AA; the sniper is the payoff. Chain multiplier, wildfire, cartoon ragdolls. Played on the go, one thumb, 3–5 minute runs.
+
+## 2. Status (what works today)
+
+Verified on a physical iPhone 2026-10-30. Core loop is fun; all systems below are in and tuned to a first pass.
+
+| System | State | Notes |
+|---|---|---|
+| Camera / input | ✅ | Ortho 30°/45°, default size 90, pinch/wheel 14–160. Pan direction fixed (finger-follows). Trackpad magnify gesture unreliable in editor — low priority. |
+| World gen | ✅ | 80 m, 10 m lots on road grid. House / grove / depot / meadow. One fire station (red roof, 4 engineers). One compound (white roof) + reserved open-lot LZ. |
+| Buildings | ✅ | Pre-fractured: 4 pillars + 4 walls + slab per floor, prism roof, chimney. Frozen `RigidBody3D` chunks; lose half ground pillars (or all but one wall) → full release. |
+| Fire | ✅ | Tile CA (54×54 @ 1.5 m) with wind. Chunks poll their tile; burning chunks spread in-building and burn through; flung debris seeds fires. Tuned *down* once already (see Decisions). |
+| Soldiers | ✅ | Infantry wander/panic/ragdoll; engineers chase & extinguish fires. Slim/avg/big body types, vibrant shirts. Launch is deliberately cartoonish (velocity set directly, gravity 0.55 while airborne). |
+| Drones | ✅ | 3 pips, 4 s recharge, enter from camera-bottom edge, dive at 6 m, r 2.2 / p 0.75. Shot down inside AA domes. |
+| Strikes | ✅ | Hellfire r 3.5 (1 token), Tomahawk r 7 (4 tokens). Tokens: 6 max, start 1, 1 per 1 200 pts, +1 per barrel. |
+| AA turrets | ✅ | 14 m dome, 0.6 s lock. 60% of depots + always one at compound. 1.2 hp (Hellfire kills). |
+| HVT / sniper | ✅ | Compound damage → evacuate → heli called in (~5 s) → board → escape. Exposed → 25% time, scope cam with look-lag, 3 rounds, 0.75 m assist, 12 s window. Heli is shootable → HVT stranded. HVT blast-immune while sheltered (flushes instead). |
+| Mission end | ✅ | TARGET ELIMINATED / HVT ESCAPED panel, score, wrecked %. NEXT MAP / KEEP WRECKING. |
+| Audio | ✅ | 14 procedurally synthesised sounds in `sfx.gd`; no assets. |
+| Feedback | ✅ | Floating `+N` Label3D pop-ups for ≥100-pt events, chain toasts, camera shake, perf readout top-right. |
+| Export | ✅ | `export_presets.cfg` iOS preset (team QDDDA27M89, `com.josemv3.blowitup`). Export to `~/blowitup-ios/blowitup.ipa` → open `.xcodeproj` → Run. ETC2/ASTC import is on. |
+
+## 3. Architecture (read this before touching code)
+
+Everything is built in code; `scenes/main.tscn` is one `Node3D` with `main.gd`. No other scenes. Palette and materials are centralised; one `StandardMaterial3D` per colour.
+
+```
+scripts/
+  palette.gd      autoload Palette — Meadowvale colours, material cache
+  game.gd         autoload Game    — score, chain, tokens/meter, debris cap, pop-up signal
+  sfx.gd          autoload Sfx     — synthesised sounds; play() / attach_loop()
+  main.gd         camera, day/night sun, touch input, weapons, explode(), sniper mode, pop-ups
+  world_gen.gd    seeded suburb; _house/_grove/_depot/_tree/_fence/_hedge/_place_hvt
+  building.gd     Jenga rule, damaged/collapsed signals, half_extents
+  chunk.gd        frozen rigid piece: damage/shatter/ignite/burn-through/fade
+  fire_grid.gd    ground tiles as MultiMesh + cellular automaton
+  fire_pool.gd    capped flame particles (pool for tiles, factory for attached)
+  soldier.gd      infantry/engineer FSM; create() builds the figure
+  barrel.gd       fused fuel barrel → Main.explode via signal
+  aa_turret.gd    no-fly dome, locks & kills drones
+  drone.gd        Dart kamikaze flight + shoot_down()
+  hvt.gd          HUNKER→EVACUATE→WAITING/STRANDED→DONE; exposed/escaped/killed
+  helipad.gd      pad + call_in(); heli.gd is the flying/shootable chopper
+  explosion_fx.gd burst particles, flash, scorch disc
+  hud.gd          all UI; scope overlay; result panel; perf readout
+```
+
+**Key flows**
+- Tap → `Main._fire_at` → weapon branch → `_missile` tween → `_impact` → `explode(pos, r, power)`.
+- `explode` does one `intersect_shape` sphere, then dispatches by type: Chunk damage/impulse, Soldier knock, Hvt (flush or kill), Heli/AA damage, Barrel hit. Then panic ring and `fire_grid.ignite`.
+- Anything that scores calls `Game.add(points, big, pos)`. `big=true` is the only thing that bumps the chain.
+- Objects find the fire grid via group `"fire_grid"`; Main finds things via groups `buildings`, `barrels`, `soldiers`, `drones`, `aa`, `hvt`, `heli`.
+- New map = `Main._regenerate(seed)`: frees `world`, `Game.reset()`, rebuilds, reconnects signals.
+
+**Conventions**
+- GDScript strict inference is on: type anything coming out of an untyped Array/Dictionary (`var x: float = ...`).
+- Never `queue_free` the world; `free()` it so group lookups in the same frame see the new one.
+- Timers that must ignore slow-mo: `create_timer(t, true, false, true)`.
+- Mobile caps: `Game.DEBRIS_CAP` 170 bodies, `FirePool` 48 tile flames + 60 attached, pop-ups 24.
+
+## 4. Decisions log (why things are the way they are)
+
+- **Godot 3D + ortho camera, not 2D.** Meadowvale is a 2D canvas painter's-algorithm renderer; that fights physics debris. 3D flat-shaded with ortho camera gives the same look and real collapse.
+- **Jenga via frozen rigid bodies**, not runtime fracture. Cheap on mobile; collapse = unfreeze.
+- **Fire tuned down (SPREAD 0.2→0.09 etc.)** after one depot was eating half the map. Fire should be a tool you feed, not a free win.
+- **People fly cartoonishly.** Impulse-after-unfreeze was being swallowed by Jolt; now velocity is set directly, with 0.55 gravity. Keep it unrealistic — it's the fun.
+- **Hellfire costs tokens.** Free Hellfire made drones pointless. Drone = earn, Hellfire = spend, Tomahawk = splurge. This is the loop; protect it.
+- **Line-of-sight blocking in sniper mode is a feature.** A roof between scope and HVT means you should have levelled it. Don't "fix".
+- **Heli flies in on demand** and is shootable; stranding the HVT is a valid outcome.
+- **HVT sheltered = blast-proof** so the designed path (flush → snipe) isn't skipped by bombing the house.
+- **Portrait** confirmed on device. Narrow but fine.
+- **No art assets yet.** Everything procedural (meshes, sounds). Keep it that way until the design settles; it's what makes iteration this fast.
+
+## 5. Known issues / tech debt
+
+- Draw calls: every chunk is its own `MeshInstance3D`. Fine so far; if device fps dips, build one vertex-coloured `ArrayMesh` per building and swap to per-chunk meshes only on release.
+- Scorch discs stack and z-fight after many strikes in one spot (cosmetic).
+- Trackpad `InputEventMagnifyGesture` not firing in editor runs. Wheel works. Unimportant on device.
+- Fence/hedge props sometimes clip the LZ edge or a road corner.
+- Engineers extinguish from any direction including through walls (no LOS).
+- `export_presets.cfg` icons are blank → Godot uses project icon with a warning. Need a real 1024² icon before TestFlight.
+
+## 6. Next (ordered)
+
+1. **Replay cam** — on collapse or ×4 chain: 1.2 s slow-mo orbit, auto-skip on tap. Marketing material generator.
+2. **Recon pulse** — a cheap 4th button (or long-press drone) that outlines HVT/AA/barrels through roofs for 3 s. Needed before multi-HVT.
+3. **Multi-HVT missions** — `stats["hvt"]` → array; mission ends when all resolved; result shows 2/3.
+4. **Mission ladder** — the four environments from the GDD: Suburbs (done) → Industrial (bunkers, pipelines, armoured convoy) → Downtown (high-rises, verticality) → Military Base (AA grid, hardened HVT). Each is mostly a new `world_gen` recipe + 1–2 new prop types.
+5. **Daily seed + best score** (`user://`). Cheap retention.
+6. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
+7. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
+8. **Polish pass**: app icon, launch storyboard colour, haptics on big hits (`Input.vibrate_handheld`), music loop, settings (sound/haptics), pause.
+9. **Perf pass** only if the device readout says so (see §5).
+
+## 7. How to run / ship
+
+- Editor: F5. Mouse emulates touch; wheel zooms.
+- Device: Project → Export → iOS → Export Project → `~/blowitup-ios/blowitup.ipa` → open `blowitup.xcodeproj` → Run. Free Apple ID builds expire in 7 days.
+- Git: `main`, commits authored as Joey. No remote yet.
+
+## 8. Session log
+
+- **2026-10-30** — From empty project to playable on-device vertical slice: world gen, Jenga, fire, soldiers, drones, strikes, AA, HVT/sniper/heli, tokens, SFX, pop-ups, result panel, iOS export. Pan direction fixed. This doc created.

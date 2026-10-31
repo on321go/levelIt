@@ -280,7 +280,7 @@ func _pan(rel: Vector2) -> void:
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
-	var move := (-rel.x * right - rel.y * fwd / sin(deg_to_rad(PITCH))) * upp
+	var move := (-rel.x * right + rel.y * fwd / sin(deg_to_rad(PITCH))) * upp
 	var p := cam_rig.position + move
 	var lim := WORLD * 0.6
 	cam_rig.position = Vector3(clampf(p.x, -lim, lim), 0.0, clampf(p.z, -lim, lim))
