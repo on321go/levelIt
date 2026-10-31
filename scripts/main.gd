@@ -15,6 +15,8 @@ const PITCH := 30.0
 const YAW := 45.0
 const CAM_DIST := 120.0
 const DAY_LENGTH := 180.0
+const SUN_ELEV := 30.0   # fixed late-afternoon sun: long, static shadows
+const SUN_YAW := 125.0
 const DAY_SKY := Color("E2DAC8")
 const NIGHT_SKY := Color("2C3347")
 const DAY_AMB := Color(1.0, 0.97, 0.9)
@@ -95,11 +97,10 @@ func _setup_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 260.0
 	sun.light_energy = 1.2
-	# Hard, solid shadows (Meadowvale look): no PCF softening, no blur, so the
-	# faceted terrain doesn't read as wavy while the sun moves.
-	sun.shadow_blur = 0.0
-	sun.shadow_bias = 0.12
-	sun.shadow_normal_bias = 3.0  # hard shadows show acne on grazing roofs/walls without this
+	sun.rotation_degrees = Vector3(-SUN_ELEV, SUN_YAW, 0.0)
+	sun.shadow_blur = 0.6
+	sun.shadow_bias = 0.1
+	sun.shadow_normal_bias = 2.0
 	add_child(sun)
 
 
@@ -219,7 +220,9 @@ func _update_sun() -> void:
 	var day := 0.5 - 0.5 * cos(time_of_day * TAU)
 	var elev := lerpf(-12.0, 62.0, day)
 	var lit := clampf(elev / 20.0, 0.0, 1.0)
-	sun.rotation_degrees = Vector3(-maxf(elev, 1.0), lerpf(-60.0, 240.0, time_of_day), 0)
+	# Sun direction is fixed (late afternoon, long shadows); a moving sun made the
+	# shadows crawl and flicker on the faceted terrain. Time of day drives
+	# colour, energy and sky only. Revisit with the shadow pass (HANDOFF §5).
 	sun.light_energy = lerpf(0.0, 1.3, lit)
 	sun.shadow_enabled = elev > 3.0
 	sun.light_color = Color(1.0, 0.82, 0.62).lerp(Color(1.0, 0.98, 0.93), clampf((elev - 10.0) / 40.0, 0.0, 1.0))
