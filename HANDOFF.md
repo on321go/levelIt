@@ -165,7 +165,7 @@ scripts/
 
 ## 6. Next (ordered)
 
-1. **Device pass on the paid SCOPE** (does 1 token / 8 s / 3 rounds feel right; is "FUSE LIT" the fun it should be), then **Downtown and Military Base** — Downtown: perf (chunks) and tower collapse feel; Military: HESCO readability, HQ bunker toughness (Tomahawk to flush), strand the heli and watch the tank rescue, kill the tank on the run (two Hellfires / Tomahawk). Tune `Tank.RESCUE_SPEED`, `AA_RANGE`.
+1. **Device pass on daily/best** — DAILY toggle, BEST label, NEW BEST flash on the result panel; confirm `user://` persists across launches on iOS.
 2. **Shadow pass** — re-enable sun motion: fit `directional_shadow_max_distance` to the ortho frustum, try `SHADOW_PARALLEL_2_SPLITS`, texel-snap the light. See §5.
 3. **Thermite drone** (burns through roofs) and **Howitzer salvo** (3-shell spread) as unlocks — both already described in GDD.
 4. **Upgrades**: blast radius, pip recharge, extra sniper round; bought with run score.
