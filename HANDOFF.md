@@ -167,6 +167,7 @@ scripts/
 ## 7. How to run / ship
 
 - Editor: F5. Mouse emulates touch; wheel zooms.
+- **Pick a tier for testing:** tap the `SUBURBS 1 · seed … ▸` label top-right; it cycles tiers and regenerates. (Dev affordance; hide or move it before shipping.)
 - Device: Project → Export → iOS → Export Project → `~/blowitup-ios/blowitup.ipa` → open `blowitup.xcodeproj` → Run. Free Apple ID builds expire in 7 days.
 - Git: `main`, commits authored as Joey. No remote yet.
 - **New `class_name` file?** Run `./tools/godot --headless --path . --import` once first (refreshes the script-class cache), then the check below.
