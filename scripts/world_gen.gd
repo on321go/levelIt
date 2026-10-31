@@ -93,6 +93,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	# Bases: up to three houses (not the compound) each garrisoned by 10–15 men
 	# who patrol around it. A flag marks the base.
 	var bases := 0
+	var trucks: Array[Vehicle] = []
 	for lot in house_lots:
 		if bases >= 3:
 			break
@@ -109,13 +110,45 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		var ppos: Vector3 = roads.snap(lot)["pos"]
 		var det := Squad.create(world, cover, ppos, 6, cpos)
 		stats["soldiers"] = int(stats["soldiers"]) + det.members.size()
-		Vehicle.create(world, cover, ppos, roads, det)
+		trucks.append(Vehicle.create(world, cover, ppos, roads, det))
 		bases += 1
+	_assign_patrol_dirs(trucks, roads)
 	if stats.has("hvt"):
 		var esc := Squad.create(world, cover, cpos + Vector3(0, 0, 3.0), 4, cpos)
 		esc.escort_target = stats["hvt"] as Hvt
 		stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
 	return stats
+
+
+## Trucks sharing a road patrol away from each other: the one with the lowest
+## along-road coordinate goes negative, the highest positive, a middle one toward
+## the larger gap. A truck alone on its road may go either way.
+static func _assign_patrol_dirs(trucks: Array[Vehicle], roads: RoadNet) -> void:
+	var by_road: Dictionary = {}   # "x:20.0" -> Array[Vehicle]
+	for t in trucks:
+		var sn := roads.snap(t.park_pos)
+		var key := "%s:%s" % ["x" if bool(sn["x_road"]) else "z", str(sn["line"])]
+		if not by_road.has(key):
+			by_road[key] = [] as Array[Vehicle]
+		(by_road[key] as Array[Vehicle]).append(t)
+	for key in by_road:
+		var group: Array[Vehicle] = by_road[key]
+		if group.size() < 2:
+			continue
+		var x_road := (key as String).begins_with("x")
+		group.sort_custom(func(a: Vehicle, b: Vehicle) -> bool:
+			return (a.park_pos.z if x_road else a.park_pos.x) < (b.park_pos.z if x_road else b.park_pos.x))
+		for i in group.size():
+			var t := group[i]
+			if i == 0:
+				t.patrol_dir = -1
+			elif i == group.size() - 1:
+				t.patrol_dir = 1
+			else:
+				var c := t.park_pos.z if x_road else t.park_pos.x
+				var lo := group[i - 1].park_pos.z if x_road else group[i - 1].park_pos.x
+				var hi := group[i + 1].park_pos.z if x_road else group[i + 1].park_pos.x
+				t.patrol_dir = 1 if hi - c > c - lo else -1
 
 
 static func _lot_center(center: Vector3, road_xs: Array[float], road_zs: Array[float]) -> Vector3:

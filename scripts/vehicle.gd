@@ -1,10 +1,12 @@
 class_name Vehicle
 extends Node3D
 ## Troop truck. Frozen-kinematic Chunks (chassis, cab, canopy) on a Node3D that
-## patrols from its base's motor pool: drives the road grid (RoadNet waypoints)
-## to a nearby patrol point, unloads its squad for a while, drives home, unloads
-## again. A blast near a moving truck makes it stop and unload. It stays on the
-## map until destroyed. Killing the chassis ejects the squad and blows the fuel tank
+## patrols from its base's motor pool along its *home road only*: drives to a
+## nearby point on that road, unloads its squad for a while, drives home,
+## unloads again. WorldGen gives trucks sharing a road opposite directions so
+## they never meet. A blast near a moving truck makes it stop and unload. It
+## stays on the map until destroyed. Moved in _physics_process: a kinematic
+## body moved from _process flickers between the node's and Jolt's transforms. Killing the chassis ejects the squad and blows the fuel tank
 ## (emits `detonated` like a barrel → Main.explode, +1 token).
 
 signal detonated(pos: Vector3, radius: float, power: float)
@@ -26,6 +28,7 @@ var state: State = State.PARKED
 var squad: Squad = null
 var park_pos := Vector3.ZERO
 var roads: RoadNet = null
+var patrol_dir := 0              # -1 / +1 along the home road; 0 = either way (set by WorldGen)
 var _route: Array[Vector3] = []
 var _target := Vector3.ZERO
 var _heading := Vector3(0, 0, 1)
@@ -166,19 +169,21 @@ func _board() -> void:
 		squad.board(self)
 
 
-## A road point PATROL_RANGE away from home in a random direction, inside the grid.
+## A point PATROL_RANGE along the home road, in patrol_dir (or whichever way has room).
 func _patrol_point() -> Vector3:
 	if roads == null:
 		return park_pos + Vector3(0, 0, PATROL_RANGE.y)
-	for _i in 6:
-		var a := randf() * TAU
-		var p := park_pos + Vector3(cos(a), 0, sin(a)) * randf_range(PATROL_RANGE.x, PATROL_RANGE.y)
-		p.x = clampf(p.x, -roads.reach, roads.reach)
-		p.z = clampf(p.z, -roads.reach, roads.reach)
-		var snapped: Vector3 = roads.snap(p)["pos"]
-		if snapped.distance_to(park_pos) >= PATROL_RANGE.x * 0.6:
-			return snapped
-	return park_pos
+	var sn := roads.snap(park_pos)
+	var x_road: bool = sn["x_road"]
+	var along := park_pos.z if x_road else park_pos.x
+	var dir := float(patrol_dir)
+	if patrol_dir == 0:
+		dir = 1.0 if randf() < 0.5 else -1.0
+		if absf(along + dir * PATROL_RANGE.x) > roads.reach:
+			dir = -dir
+	var dist := randf_range(PATROL_RANGE.x, PATROL_RANGE.y)
+	var to := clampf(along + dir * dist, -roads.reach, roads.reach)
+	return Vector3(park_pos.x, 0, to) if x_road else Vector3(to, 0, park_pos.z)
 
 
 ## Out on patrol → home; at home → a new patrol point.
@@ -204,7 +209,7 @@ func _next_leg() -> void:
 	_face(_target - global_position)
 
 
-func _process(dt: float) -> void:
+func _physics_process(dt: float) -> void:
 	if _dead:
 		return
 	var squad_ok := squad != null and is_instance_valid(squad)

@@ -102,11 +102,11 @@ func predict(t: float) -> Vector3:
 	return _orbit_pos(_ang + ANG_SPEED * t)
 
 
-func _process(dt: float) -> void:
-	super(dt)
+func _physics_process(dt: float) -> void:
 	if is_destroyed:
 		return
-	# Orbit: nose along the tangent, banked into the turn.
+	# Orbit: nose along the tangent, banked into the turn. Done here, not in
+	# _process, so the kinematic body and Jolt agree (no ghost flicker).
 	_ang += ANG_SPEED * dt
 	var p := _orbit_pos(_ang)
 	var ahead := _orbit_pos(_ang + 0.08)
@@ -114,11 +114,6 @@ func _process(dt: float) -> void:
 	look_at(Vector3(ahead.x, p.y, ahead.z), Vector3.UP)
 	rotation.z = deg_to_rad(14.0)
 	rotation.x = deg_to_rad(-6.0)
-
-
-func _physics_process(dt: float) -> void:
-	if is_destroyed:
-		return
 	_pulse = maxf(_pulse - dt * 2.0, 0.0)
 	_dome_mat.albedo_color.a = 0.07 + _pulse * 0.25
 	if _lock_target and (not is_instance_valid(_lock_target) or _lock_target.is_dead \
