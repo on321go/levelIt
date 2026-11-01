@@ -20,6 +20,8 @@ var _dome_mat: StandardMaterial3D
 var _lock_target: Drone = null
 var _lock_t := 0.0
 var _pulse := 0.0
+var _search: SpotLight3D = null   # searchlight on the compound after dark
+var _search_t := 0.0
 
 
 static func create_patrol(around: Vector3) -> Gunship:
@@ -82,6 +84,15 @@ func _build_gunship() -> void:
 	_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_dome.position.y = 0.9
 	add_child(_dome)
+	_search = SpotLight3D.new()
+	_search.light_color = Color(1.0, 0.97, 0.9)
+	_search.light_energy = 5.0
+	_search.spot_range = 26.0
+	_search.spot_angle = 11.0
+	_search.spot_attenuation = 0.6
+	_search.shadow_enabled = false
+	_search.visible = false
+	add_child(_search)
 
 
 func _ready() -> void:
@@ -116,6 +127,7 @@ func _physics_process(dt: float) -> void:
 	rotation.x = deg_to_rad(-6.0)
 	_pulse = maxf(_pulse - dt * 2.0, 0.0)
 	_dome_mat.albedo_color.a = 0.07 + _pulse * 0.25
+	_update_searchlight(dt)
 	if _lock_target and (not is_instance_valid(_lock_target) or _lock_target.is_dead \
 			or _lock_target.global_position.distance_to(global_position) > RANGE):
 		_lock_target = null
@@ -137,6 +149,19 @@ func _physics_process(dt: float) -> void:
 			_fire(_lock_target)
 			_lock_target = null
 			_lock_t = 0.0
+
+
+## After dark the gunship sweeps a searchlight over the compound it guards —
+## a tell for where the HVT is, in exchange for the extra night cover.
+func _update_searchlight(dt: float) -> void:
+	var nl := get_tree().get_first_node_in_group("night_lights") as NightLights
+	var on := nl != null and nl.night
+	_search.visible = on
+	if not on:
+		return
+	_search_t += dt
+	var aim := centre + Vector3(sin(_search_t * 0.7) * 5.0, 0.0, cos(_search_t * 0.9) * 5.0)
+	_search.look_at(aim, Vector3.UP)
 
 
 func _fire(d: Drone) -> void:
@@ -162,5 +187,6 @@ func destroy(from: Vector3, power: float) -> void:
 	if is_destroyed:
 		return
 	_dome.visible = false
+	_search.visible = false
 	remove_from_group("aa")
 	super(from, power)

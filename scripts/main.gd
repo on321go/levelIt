@@ -168,7 +168,16 @@ func _smoke_test() -> void:
 		panes += 1
 		if (w as MeshInstance3D).material_override != Palette.mat(Palette.GLASS):
 			lit_n += 1
-	print("[smoke] night: ", lit_n, " of ", panes, " panes lit")
+	var beams := 0
+	for i in 30:   # wait for a truck to roll
+		beams = 0
+		for v in get_tree().get_nodes_in_group("vehicles"):
+			if (v as Vehicle)._beam:
+				beams += 1
+		if beams > 0:
+			break
+		await get_tree().create_timer(1.0).timeout
+	print("[smoke] night: ", lit_n, " of ", panes, " panes lit, ", beams, " headlight beams, spots ", Vehicle._spots_on)
 	get_tree().quit()
 
 
@@ -293,6 +302,7 @@ func _regenerate(new_seed: int) -> void:
 	_pip_t = 0.0
 	hud.set_drone_pips(drone_pips, 0.0)
 	night.set_night(night.night)   # new panes, same time of day
+	Vehicle._spots_on = 0
 
 
 # ---------------------------------------------------------------- frame

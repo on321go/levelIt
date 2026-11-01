@@ -61,9 +61,15 @@ static func create(world: Node3D, cover: CoverRegistry, park: Vector3, net: Road
 	v.add_to_group("vehicles")
 	world.add_child(v)
 	match k:
-		Kind.TANKER: v._build_tanker()
-		Kind.APC: v._build_apc()
-		_: v._build()
+		Kind.TANKER:
+			v._build_tanker()
+			v._add_headlights(-2.3, 0.75, 0.6)
+		Kind.APC:
+			v._build_apc()
+			v._add_headlights(-2.1, 0.8, 0.7)
+		_:
+			v._build()
+			v._add_headlights(-1.9, 0.75, 0.6)
 	v._face(v._patrol_point() - park)
 	v.state = State.PARKED
 	v._t = randf_range(FIRST_DWELL.x, FIRST_DWELL.y)
@@ -96,6 +102,67 @@ func _part(size: Vector3, pos: Vector3, color: Color, mass: float, hp: float) ->
 	c.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC   # it moves with us
 	_parts.append(c)
 	return c
+
+
+## Headlights: two lenses on the chassis (fly with it when it's killed) and one
+## SpotLight3D on the vehicle, on only while driving after dark. The Mobile
+## renderer lights a mesh with at most 8 spots, and the terrain is one mesh,
+## so at most MAX_SPOTS vehicles have a live beam at once; the rest just show
+## lit lenses.
+const MAX_SPOTS := 6
+static var _spots_on := 0
+var _lamp: SpotLight3D = null
+var _lenses: Array[MeshInstance3D] = []
+var _beam := false
+var _rolling := false   # subclasses moving outside State.DRIVE (tank rescue) set this
+
+func _add_headlights(front_z: float, y: float, half_w: float) -> void:
+	for sx: float in [-1.0, 1.0]:
+		var lens := MeshInstance3D.new()
+		var lm := BoxMesh.new()
+		lm.size = Vector3(0.28, 0.16, 0.06)
+		lens.mesh = lm
+		lens.position = Vector3(sx * half_w, y - _chassis.position.y, front_z - 0.02)
+		lens.material_override = Palette.mat(Palette.GLASS)
+		lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_chassis.add_child(lens)
+		_lenses.append(lens)
+	_lamp = SpotLight3D.new()
+	_lamp.light_color = Color(1.0, 0.94, 0.78)
+	_lamp.light_energy = 3.0
+	_lamp.spot_range = 15.0
+	_lamp.spot_angle = 30.0
+	_lamp.spot_attenuation = 0.8
+	_lamp.shadow_enabled = false
+	_lamp.position = Vector3(0, y + 0.1, front_z)
+	_lamp.rotation_degrees = Vector3(-9.0, 0.0, 0.0)   # -Z is forward; tip the beam at the road
+	_lamp.visible = false
+	add_child(_lamp)
+
+
+func _exit_tree() -> void:
+	if _beam:
+		_beam = false
+		_spots_on -= 1
+
+
+func _update_headlights() -> void:
+	if _lamp == null:
+		return
+	var nl := get_tree().get_first_node_in_group("night_lights") as NightLights
+	var want := nl != null and nl.night and not _dead and (state == State.DRIVE or _rolling)
+	if want == _beam:
+		return
+	if want and _spots_on >= MAX_SPOTS:
+		# No beam budget: lit lenses only.
+		for l in _lenses:
+			l.material_override = NightLights.lit_mat(true)
+		return
+	_beam = want
+	_spots_on += 1 if want else -1
+	_lamp.visible = want
+	for l in _lenses:
+		l.material_override = NightLights.lit_mat(true) if want else Palette.mat(Palette.GLASS)
 
 
 func _build() -> void:
@@ -294,6 +361,7 @@ func _next_leg() -> void:
 func _physics_process(dt: float) -> void:
 	if _dead:
 		return
+	_update_headlights()
 	var squad_ok := squad != null and is_instance_valid(squad)
 	match state:
 		State.PARKED:
@@ -327,6 +395,10 @@ func _on_chassis_lost(_c: Chunk) -> void:
 	if _dead:
 		return
 	_dead = true
+	_update_headlights()
+	for l in _lenses:
+		if is_instance_valid(l):
+			l.material_override = Palette.mat(Palette.GLASS)
 	_remove_flank_cover()
 	if squad and is_instance_valid(squad):
 		squad.eject(global_position)

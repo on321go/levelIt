@@ -36,6 +36,7 @@ static func create_tank(world: Node3D, cover: CoverRegistry, park: Vector3, net:
 	v.add_to_group("aa")
 	world.add_child(v)
 	v._build_tank()
+	v._add_headlights(-2.3, 0.95, 0.8)
 	v._face(v._patrol_point() - park)
 	v.state = State.PARKED
 	v._t = randf_range(FIRST_DWELL.x, FIRST_DWELL.y)
@@ -103,6 +104,8 @@ func on_blast(pos: Vector3) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	_rolling = _phase in [Rescue.TO_ROAD, Rescue.TO_HVT, Rescue.EXIT]
+	_update_headlights()
 	if _dead:
 		return
 	_aa(dt)

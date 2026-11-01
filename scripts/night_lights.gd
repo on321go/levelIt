@@ -15,6 +15,10 @@ static var _lit_mat: StandardMaterial3D = null
 static var _lit_mat_cool: StandardMaterial3D = null
 
 var night := false
+
+
+func _ready() -> void:
+	add_to_group("night_lights")
 var _sweep_t := 0.0
 var _pending: Array[Dictionary] = []   # {"mi": MeshInstance3D, "t": float}
 
