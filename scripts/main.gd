@@ -96,6 +96,10 @@ const AIM_LIFT := 150.0          # reticle sits this far above the finger so the
 var _aiming := false
 var _press_pos := Vector2.ZERO
 var _lining := false            # gun run: a strafe line is being dragged
+const HOLD_T := 0.35             # hold a drone weapon this long to launch it guided
+var _press_ms := 0
+var _guiding: Drone = null       # drone currently steered by the finger
+var _guide_ring: MeshInstance3D = null
 var title_mode := true          # title screen up: input blocked by the HUD, camera drifts
 var _drift_t := 0.0
 var _moved := false
@@ -124,6 +128,8 @@ func _ready() -> void:
 		if on:
 			_aiming = false
 			_lining = false
+			if _guiding != null:
+				_release_guide()
 			hud.clear_strike_line()
 		hud.show_pause(on))
 	hud.name_entered.connect(_on_name_entered)
@@ -214,6 +220,22 @@ func _smoke_test() -> void:
 		if l.visible:
 			glows += 1
 	print("[smoke] fire glow lights on: ", glows, " (burning tiles ", fire_grid.burning_set.size(), ")")
+	# Guided Dart: launches at once, holds over the target while guided, dives on release.
+	weapon = Weapon.DRONE
+	drone_pips = 3
+	var gd := _launch_drone(tgt + Vector3(10, 0, 0))
+	gd.guided = true
+	var gd_hit := [false]
+	gd.impact.connect(func(_p: Vector3) -> void: gd_hit[0] = true)
+	await get_tree().create_timer(3.5).timeout
+	var held: bool = is_instance_valid(gd) and not bool(gd_hit[0])
+	var hy := gd.global_position.y if is_instance_valid(gd) else -1.0
+	if is_instance_valid(gd):
+		gd.target = tgt + Vector3(4, 0, 4)
+		await get_tree().create_timer(1.0).timeout
+		gd.guided = false
+	await get_tree().create_timer(2.5).timeout
+	print("[smoke] guided dart: held ", held, " at y ", hy, " then dived ", gd_hit[0])
 	Game.add_tokens(6)
 	_howitzer(tgt + Vector3(12, 0, 0), null)
 	await get_tree().create_timer(3.0).timeout
@@ -460,6 +482,10 @@ func _process(dt: float) -> void:
 			drone_pips += 1
 		hud.set_drone_pips(drone_pips, _pip_t / recharge)
 	shake = maxf(shake - dt * 1.6, 0.0)
+	if _touches.size() == 1 and not _moved and _guiding == null and not sniper_active and not title_mode \
+			and weapon in [Weapon.DRONE, Weapon.THERMITE, Weapon.RECON] \
+			and Time.get_ticks_msec() - _press_ms >= int(HOLD_T * 1000.0):
+		_start_guide(_press_pos)
 	if Game.rampage_t > 0.0:
 		Game.rampage_t = maxf(Game.rampage_t - dt / maxf(Engine.time_scale, 0.01), 0.0)
 		hud.set_rampage(Game.rampage_t)
@@ -548,6 +574,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			_touches[e.index] = e.position
 			if _touches.size() == 1:
 				_press_pos = e.position
+				_press_ms = Time.get_ticks_msec()
 				_moved = false
 				if sniper_active and not _sniper_closing:
 					# Scope: the reticle jumps to the finger and rides it until release.
@@ -556,6 +583,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			else:
 				_moved = true
 				_lining = false
+				if _guiding != null:
+					_release_guide()
 				hud.clear_strike_line()
 				_pinch_d = _pinch_distance()
 		else:
@@ -564,12 +593,16 @@ func _unhandled_input(e: InputEvent) -> void:
 				if sniper_active:
 					if _aiming:
 						_sniper_shot(hud.crosshair_pos())
+				elif _guiding != null:
+					_release_guide()
 				elif _lining:
 					_fire_gun_run(_press_pos, e.position)
 				elif not _moved:
 					_fire_at(e.position)
 			_aiming = false
 			_lining = false
+			if _guiding != null:
+				_release_guide()
 			hud.clear_strike_line()
 			if _touches.size() < 2:
 				_pinch_d = 0.0
@@ -581,6 +614,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			if sniper_active:
 				if _aiming:
 					hud.set_crosshair(e.position + Vector2(0, -AIM_LIFT))
+			elif _guiding != null:
+				_steer_guide(e.position)
 			elif weapon == Weapon.GUN_RUN and not _mission_over:
 				# One finger draws the strafe line instead of panning.
 				if _moved:
@@ -736,22 +771,7 @@ func _fire_at(screen: Vector2) -> void:
 	if p == Vector3.INF:
 		return
 	if weapon in [Weapon.DRONE, Weapon.RECON, Weapon.THERMITE]:
-		if drone_pips <= 0:
-			hud.toast("RECHARGING", Color("7EC3D6"))
-			return
-		drone_pips -= 1
-		hud.set_drone_pips(drone_pips, _pip_t / (DRONE_RECHARGE * Game.pip_recharge_mult()))
-		if weapon == Weapon.RECON:
-			# Costs a pip: recon vs. strike is a real choice. Dies to AA like a Dart.
-			ReconDrone.launch_recon(self, _edge_point_toward(p), p)
-			_hint("recon")
-			return
-		if weapon == Weapon.THERMITE:
-			var t := ThermiteDrone.launch_thermite(self, _edge_point_toward(p), p)
-			t.drip.connect(_on_thermite_drip)
-			return
-		var d := Drone.launch(self, _edge_point_toward(p), p)
-		d.impact.connect(_on_drone_impact)
+		_launch_drone(p)
 		return
 	if weapon == Weapon.GUN_RUN:
 		hud.toast("DRAG A LINE", Color("E8A33A"))
@@ -783,6 +803,65 @@ func _fire_at(screen: Vector2) -> void:
 			cooldown_total = 1.4
 			cooldown = cooldown_total
 			_howitzer(p, gun)
+
+
+## Spend a pip and launch whichever drone is selected. Returns null if no pip.
+func _launch_drone(p: Vector3) -> Drone:
+	if drone_pips <= 0:
+		hud.toast("RECHARGING", Color("7EC3D6"))
+		return null
+	drone_pips -= 1
+	hud.set_drone_pips(drone_pips, _pip_t / (DRONE_RECHARGE * Game.pip_recharge_mult()))
+	match weapon:
+		Weapon.RECON:
+			# Costs a pip: recon vs. strike is a real choice. Dies to AA like a Dart.
+			var r := ReconDrone.launch_recon(self, _edge_point_toward(p), p)
+			_hint("recon")
+			return r
+		Weapon.THERMITE:
+			var t := ThermiteDrone.launch_thermite(self, _edge_point_toward(p), p)
+			t.drip.connect(_on_thermite_drip)
+			return t
+	var d := Drone.launch(self, _edge_point_toward(p), p)
+	d.impact.connect(_on_drone_impact)
+	return d
+
+
+## Hold-to-guide: the drone launches at once and follows the finger at altitude;
+## release commits it (Dart dives, thermite hovers, recon orbits where you left it).
+func _start_guide(screen: Vector2) -> void:
+	var p := _ground_point(screen)
+	if p == Vector3.INF:
+		return
+	_moved = true   # the release must not fire a second, unguided drone
+	var d := _launch_drone(p)
+	if d == null:
+		return
+	d.guided = true
+	_guiding = d
+	_guide_ring = _ring_marker(p, 2.2)
+	Sfx.play("lock", -8.0)
+
+
+func _steer_guide(screen: Vector2) -> void:
+	if _guiding == null or not is_instance_valid(_guiding):
+		_release_guide()
+		return
+	var p := _ground_point(screen)
+	if p == Vector3.INF:
+		return
+	_guiding.target = p
+	if _guide_ring:
+		_guide_ring.position = p + Vector3(0, 0.08, 0)
+
+
+func _release_guide() -> void:
+	if _guiding != null and is_instance_valid(_guiding):
+		_guiding.guided = false
+	_guiding = null
+	if _guide_ring:
+		_guide_ring.queue_free()
+		_guide_ring = null
 
 
 func _pick_gunship(screen: Vector2) -> Gunship:

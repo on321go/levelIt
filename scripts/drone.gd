@@ -11,6 +11,8 @@ const SPEED := 26.0
 const DIVE_DIST := 6.0
 
 var target := Vector3.ZERO
+var guided := false        # finger still down: follow `target` at altitude, don't dive yet
+var _hold_ang := 0.0
 var _rotors: Array[MeshInstance3D] = []
 var _diving := false
 var _done := false
@@ -96,18 +98,29 @@ func _process(dt: float) -> void:
 		r.rotation.y += dt * 60.0
 	var flat := Vector3(target.x, global_position.y, target.z)
 	var dist_flat := Vector2(target.x - global_position.x, target.z - global_position.z).length()
-	if not _diving and dist_flat <= DIVE_DIST:
+	if guided:
+		# Steered: hold altitude and circle tight over the finger until release.
+		_diving = false
+		if dist_flat < 2.5:
+			_hold_ang += dt * 2.2
+			flat = Vector3(target.x, CRUISE_ALT, target.z) + Vector3(cos(_hold_ang), 0, sin(_hold_ang)) * 2.0
+	elif not _diving and dist_flat <= DIVE_DIST:
 		_diving = true
 	var aim := target if _diving else flat
 	var dir := aim - global_position
 	var dist := dir.length()
 	if dist < 0.4:
+		if guided:
+			return   # circling on the finger: no impact until release
 		_done = true
 		impact.emit(target)
 		queue_free()
 		return
 	dir /= dist
-	global_position += dir * minf(SPEED * dt, dist)
+	var spd := SPEED
+	if guided and dist_flat < 2.5:
+		spd = 7.0   # loiter speed; the orbit point moves at ~4.4 m/s
+	global_position += dir * minf(spd * dt, dist)
 	var cur := -global_transform.basis.z
 	var blended := cur.slerp(dir, minf(dt * 8.0, 1.0))
 	look_at(global_position + blended, Vector3.UP)
