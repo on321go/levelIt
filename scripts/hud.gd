@@ -58,6 +58,7 @@ var _title_sub: Label
 var _title_bank: Label
 var _game_ui: Array[Control] = []
 var _howto: PanelContainer
+var _rampage: Label
 # Dev affordances (TIER picker, NEW MAP) show in debug builds and the editor only.
 static var DEV := OS.is_debug_build() or OS.has_feature("editor")
 var _line: Line2D
@@ -139,6 +140,14 @@ func _ready() -> void:
 	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
+	_rampage = _label(root, "", 40, Color("E8473A"))
+	_rampage.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_rampage.anchor_left = 0.0
+	_rampage.anchor_right = 1.0
+	_rampage.offset_top = top + 240
+	_rampage.offset_bottom = top + 300
+	_rampage.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rampage.visible = false
 	_toast = _label(root, "", 44, Color("E8C246"))
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast.anchor_left = 0.0
@@ -362,7 +371,7 @@ func _on_meter(v: float, tokens: int) -> void:
 		s += ("◆ " if i < tokens else "◇ ")
 	_tokens.text = s.strip_edges()
 	_btn_hellfire.modulate.a = 1.0 if tokens >= Game.HELLFIRE_COST else 0.45
-	_btn_tomahawk.modulate.a = 1.0 if tokens >= Game.TOMAHAWK_COST else 0.45
+	_btn_tomahawk.modulate.a = 1.0 if (tokens >= Game.TOMAHAWK_COST or Game.rampage()) else 0.45
 	_btn_howitzer.modulate.a = 1.0 if tokens >= Game.HOWITZER_COST else 0.45
 	_btn_gunrun.modulate.a = 1.0 if tokens >= Game.GUNRUN_COST else 0.45
 	_btn_scope.modulate.a = 1.0 if tokens >= 1 else 0.45
@@ -699,8 +708,12 @@ func _build_shop(root: Control) -> void:
 	var close := _button("CLOSE", Color("6E7462"))
 	close.custom_minimum_size = Vector2(220, 76)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close.pressed.connect(func() -> void: _shop.visible = false)
+	close.pressed.connect(close_shop)
 	v.add_child(close)
+
+
+func close_shop() -> void:
+	_shop.visible = false
 
 
 func show_shop(kind: String) -> void:
@@ -745,8 +758,8 @@ func _fill_shop() -> void:
 		else:
 			sub = String(d["desc"])
 			var cost := int(d["cost"])
-			var owned := Game.boosts.has(key)
-			btn_text = "OWNED" if owned else ("BUY  %s" % _fmt(cost))
+			var owned := Game.boosts.has(key) or (key == "rampage" and Game.rampage())
+			btn_text = ("ACTIVE" if key == "rampage" else "OWNED") if owned else ("BUY  %s" % _fmt(cost))
 			can = not owned and Game.score >= cost
 		_label(col, sub, 22, Color(1, 1, 1, 0.65))
 		var b := _button(btn_text, Color("3F72E0") if garage else Color("C9602A"), 300, 88)
@@ -1018,3 +1031,11 @@ func show_howto(on: bool) -> void:
 	howto_requested.emit(on)
 	if not on:
 		Game.set_setting("howto_seen", true)
+
+
+func set_rampage(t: float) -> void:
+	_rampage.visible = t > 0.0
+	_rampage.text = "RAMPAGE  %d" % int(ceil(t))
+	_btn_tomahawk.text = "TOMAHAWK  FREE" if t > 0.0 else "TOMAHAWK ◆4"
+	if t > 0.0:
+		_btn_tomahawk.modulate.a = 1.0

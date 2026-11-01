@@ -139,6 +139,14 @@ func _ready() -> void:
 		if Game.buy_boost(key):
 			Sfx.play("ding", -4.0)
 			hud.toast("%s" % String(Game.BOOSTS[key]["name"]), Color("E8C246"))
+			if key == "rampage":
+				# Straight into it: close the menus, select the Tomahawk.
+				hud.show_pause(false)
+				get_tree().paused = false
+				hud.close_shop()
+				weapon = Weapon.TOMAHAWK
+				hud.set_weapon(weapon)
+				Sfx.play("sting")
 		else:
 			hud.toast("NEED MORE SCORE", Color("E8473A")))
 	hud.daily_requested.connect(func() -> void:
@@ -205,8 +213,11 @@ func _smoke_test() -> void:
 	g.downed.connect(_on_gunrun_downed)
 	await get_tree().create_timer(6.0).timeout
 	print("[smoke] after gun run: hits ", _gunrun_hits, " score ", Game.score - t0, " down ", buildings_down, " jet alive ", is_instance_valid(g))
+	Game.score += 100000   # a real run keeps ~150K; the smoke map earns far less
 	var sc := Game.score
 	var ok_b := Game.buy_boost("radius")
+	var ok_r := Game.buy_boost("rampage")
+	print("[smoke] rampage bought ", ok_r, " active ", Game.rampage(), " left ", Game.rampage_t)
 	var lv := Game.level("pips")
 	Game.add_bank(int(Game.UPGRADES["pips"]["costs"][lv]) if lv < Game.max_level("pips") else 0)
 	var ok_u := Game.buy_upgrade("pips")
@@ -386,6 +397,12 @@ func _process(dt: float) -> void:
 			drone_pips += 1
 		hud.set_drone_pips(drone_pips, _pip_t / recharge)
 	shake = maxf(shake - dt * 1.6, 0.0)
+	if Game.rampage_t > 0.0:
+		Game.rampage_t = maxf(Game.rampage_t - dt / maxf(Engine.time_scale, 0.01), 0.0)
+		hud.set_rampage(Game.rampage_t)
+		if Game.rampage_t <= 0.0:
+			hud.toast("RAMPAGE OVER", Color("E8A33A"))
+			hud.set_weapon(weapon)
 	if title_mode:
 		# Slow drift over the map as the title backdrop.
 		_drift_t += dt
@@ -612,10 +629,10 @@ func _fire_at(screen: Vector2) -> void:
 			cooldown = cooldown_total
 			_missile(gun.predict(0.4) if gun else p, 0.4, 3.5 * Game.blast_mult(), 1.0, 0.25)
 		Weapon.TOMAHAWK:
-			if not Game.spend_tokens(Game.TOMAHAWK_COST):
+			if not Game.rampage() and not Game.spend_tokens(Game.TOMAHAWK_COST):
 				hud.toast("NEED %d TOKENS" % Game.TOMAHAWK_COST, Color("E8473A"))
 				return
-			cooldown_total = 1.6
+			cooldown_total = 0.7 if Game.rampage() else 1.6
 			cooldown = cooldown_total
 			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0 * Game.blast_mult(), 1.9, 0.5)
 		Weapon.HOWITZER:

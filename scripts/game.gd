@@ -24,16 +24,22 @@ const DEBRIS_CAP := 170
 ## Permanent tiers are bought in the Garage from the BANK (kept score, banked
 ## at every mission end). Boosts are bought mid-run from the live score and
 ## last the run; spending lowers the score that posts as BEST and banks.
+## Scaled to real runs (Joey, 2026-11-01: a full Suburbs clear keeps ~140–160K,
+## a scorched-earth stay ~200K+): a tier costs roughly half a run to two runs.
 const UPGRADES: Dictionary = {
-	"radius": {"name": "BLAST RADIUS", "per": "+10% radius per tier", "costs": [4000, 10000, 20000]},
-	"pips": {"name": "PIP RECHARGE", "per": "15% faster per tier", "costs": [3000, 8000, 16000]},
-	"rounds": {"name": "SNIPER ROUNDS", "per": "+1 round per tier", "costs": [5000, 15000]},
+	"radius": {"name": "BLAST RADIUS", "per": "+10% radius per tier", "costs": [60000, 150000, 300000]},
+	"pips": {"name": "PIP RECHARGE", "per": "15% faster per tier", "costs": [50000, 120000, 250000]},
+	"rounds": {"name": "SNIPER ROUNDS", "per": "+1 round per tier", "costs": [80000, 200000]},
 }
 const BOOSTS: Dictionary = {
-	"radius": {"name": "BIG BOOM", "desc": "+15% blast radius this run", "cost": 2500},
-	"pips": {"name": "OVERCLOCK", "desc": "pips recharge 25% faster this run", "cost": 2000},
-	"rounds": {"name": "SPARE ROUND", "desc": "+1 sniper round this run", "cost": 2000},
+	"radius": {"name": "BIG BOOM", "desc": "+15% blast radius this run", "cost": 25000},
+	"pips": {"name": "OVERCLOCK", "desc": "pips recharge 25% faster this run", "cost": 20000},
+	"rounds": {"name": "SPARE ROUND", "desc": "+1 sniper round this run", "cost": 20000},
+	"rampage": {"name": "RAMPAGE", "desc": "20 seconds of free Tomahawks, right now", "cost": 50000},
 }
+const RAMPAGE_TIME := 20.0
+var rampage_t := 0.0          # seconds of free Tomahawks left (counts down in Main)
+signal rampage_started
 signal upgrades_changed
 var boosts: Dictionary = {}   # key → true, this run only
 var best_for_label := 0        # Main keeps this at the current key's best (title screen reads it)
@@ -129,6 +135,15 @@ func buy_upgrade(key: String) -> bool:
 ## Mid-run: pay with live score (BEST is what you keep).
 func buy_boost(key: String) -> bool:
 	var cost := int(BOOSTS[key]["cost"])
+	if key == "rampage":
+		if rampage_t > 0.0 or score < cost:
+			return false
+		score -= cost
+		rampage_t = RAMPAGE_TIME
+		score_changed.emit(score, mult)
+		upgrades_changed.emit()
+		rampage_started.emit()
+		return true
 	if boosts.has(key) or score < cost:
 		return false
 	score -= cost
@@ -136,6 +151,10 @@ func buy_boost(key: String) -> bool:
 	score_changed.emit(score, mult)
 	upgrades_changed.emit()
 	return true
+
+
+func rampage() -> bool:
+	return rampage_t > 0.0
 
 
 func blast_mult() -> float:
@@ -234,5 +253,6 @@ func reset() -> void:
 	_chain_t = 0.0
 	_debris.clear()
 	boosts.clear()
+	rampage_t = 0.0
 	score_changed.emit(score, mult)
 	meter_changed.emit(meter, tokens)
