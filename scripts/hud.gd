@@ -909,7 +909,7 @@ func _build_title(root: Control) -> void:
 	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t2.add_theme_color_override("font_outline_color", Color("3A3633"))
 	t2.add_theme_constant_override("outline_size", 22)
-	var tag := _label(v, "OPERATION: MEADOWFALL", 28, Color(1, 1, 1, 0.8))
+	var tag := _label(v, "OPERATION: DESTROY BAD GUYS", 28, Color(1, 1, 1, 0.8))
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 30)
