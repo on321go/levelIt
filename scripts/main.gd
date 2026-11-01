@@ -24,7 +24,7 @@ const CAM_DIST := 120.0
 const DAY_LENGTH := 180.0
 const SUN_ELEV := 30.0   # elevation when SUN_MOTION is off (late afternoon)
 const SUN_YAW := 125.0
-# Shadow pass (HANDOFF §5 / Next #3). SUN_MOTION swings the sun over the day
+# Shadow pass (HANDOFF §5). SUN_MOTION swings the sun over the day
 # (elevation from the day curve, clamped to SUN_ELEV_MIN; yaw ±SUN_YAW_SWING
 # around SUN_YAW). SUN_STEP > 0 quantises the angles so the shadow map
 # re-grids in discrete hops instead of crawling every frame (0 = continuous).
