@@ -59,6 +59,8 @@ var _title_bank: Label
 var _game_ui: Array[Control] = []
 var _howto: PanelContainer
 var _rampage: Label
+var _btn_continue: Button
+var _continue_text := ""
 # Dev affordances (TIER picker, NEW MAP) show in debug builds and the editor only.
 static var DEV := OS.is_debug_build() or OS.has_feature("editor")
 var _line: Line2D
@@ -140,6 +142,13 @@ func _ready() -> void:
 	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
+	# After the mission ends and the panel is dismissed, the way out stays on screen.
+	_btn_continue = _button("NEXT MAP ▶", Color("2FAF8E"), 400, 88)
+	_btn_continue.position = Vector2(margin, top + 140)
+	_btn_continue.visible = false
+	_btn_continue.pressed.connect(func() -> void: next_map_requested.emit())
+	root.add_child(_btn_continue)
+	_game_ui.append(_btn_continue)
 	_rampage = _label(root, "", 40, Color("E8473A"))
 	_rampage.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_rampage.anchor_left = 0.0
@@ -633,15 +642,18 @@ func _build_result(root: Control) -> void:
 	row.add_child(garage)
 
 
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false) -> void:
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false) -> void:
 	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
-	if success:
+	_btn_continue.visible = false
+	if levelled:
+		_result_title.text = "MAP LEVELLED"
+	elif success:
 		_result_title.text = "TARGET ELIMINATED" if total == 1 else "ALL TARGETS ELIMINATED"
 	elif killed == 0:
 		_result_title.text = "HVT ESCAPED" if total == 1 else "ALL TARGETS ESCAPED"
 	else:
 		_result_title.text = "TARGETS %d/%d" % [killed, total]
-	_result_title.add_theme_color_override("font_color", Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A")))
+	_result_title.add_theme_color_override("font_color", Color("E8C246") if levelled else (Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A"))))
 	_result_body.text = "SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
 	if total > 1:
 		_result_body.text += "\nTARGETS  %d / %d" % [killed, total]
@@ -654,6 +666,14 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 
 func hide_result() -> void:
 	_result.visible = false
+	_btn_continue.visible = _continue_text != "" and not _title.visible
+
+
+## Label for the persistent exit button; "" hides it (new map).
+func set_continue(text: String) -> void:
+	_continue_text = text
+	_btn_continue.text = text
+	_btn_continue.visible = text != "" and not _result.visible and not _title.visible
 
 
 func _flat_button(parent: Node, text: String, color: Color) -> Button:
@@ -970,6 +990,7 @@ func show_title(on: bool) -> void:
 	_title.visible = on
 	for c in _game_ui:
 		c.visible = not on
+	_btn_continue.visible = not on and _continue_text != "" and not _result.visible
 	if on:
 		_title_sub.text = "%s   ·   BEST %s" % [_seed.text.to_upper(), _fmt(Game.best_for_label)] if Game.best_for_label > 0 else _seed.text.to_upper()
 		_title_bank.text = "BANK  %s" % _fmt(Game.bank())

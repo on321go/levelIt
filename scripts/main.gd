@@ -159,6 +159,7 @@ func _ready() -> void:
 		title_mode = false
 		hud.show_title(false))
 	hud.title_requested.connect(func() -> void:
+		_settle_run()
 		title_mode = true
 		if sniper_active:
 			_exit_sniper()
@@ -227,6 +228,17 @@ func _smoke_test() -> void:
 	Game._save.save(Game.SAVE_PATH)
 	hud.show_shop("garage")
 	hud.show_shop("boost")
+	hud.close_shop()
+	# Mission end flow: pretend every HVT died, check settle / panel / exit button.
+	var bank0 := Game.bank()
+	hvt_killed = hvts.size()
+	_check_mission_end()
+	await get_tree().create_timer(2.6).timeout
+	var panel := hud._result.visible
+	hud.hide_result()
+	print("[smoke] mission end: panel ", panel, " continue '", hud._btn_continue.text, "' visible ", hud._btn_continue.visible,
+			" banked ", Game.bank() - bank0, " (score ", Game.score, ")")
+	Game._save.set_value("garage", "bank", bank0)   # dev save: undo the bank
 	hud.pause_requested.emit(true)
 	var paused := get_tree().paused
 	hud.pause_requested.emit(false)
@@ -364,6 +376,8 @@ func _regenerate(new_seed: int) -> void:
 		h.killed.connect(_on_hvt_killed)
 	hud.set_hvts(0, 0, hvts.size())
 	_mission_over = false
+	_settled = 0
+	hud.set_continue("")
 	hud.hide_result()
 	if sniper_active:
 		_exit_sniper()
@@ -580,11 +594,29 @@ func _on_new_map() -> void:
 ## Result panel: a win climbs the ladder, a loss replays the tier. A daily is
 ## one map: NEXT drops back to the ladder.
 func _on_next_map() -> void:
+	_settle_run()
 	if daily:
 		daily = false
 	elif _last_success:
 		tier = mini(tier + 1, Mission.count() - 1)
 	_regenerate(randi())
+
+
+## Bank and record whatever the run has earned so far beyond what's already
+## been settled. Called at mission end and again when leaving the map, so a
+## scorched-earth stay after the last HVT still counts.
+var _settled := 0
+
+func _settle_run() -> void:
+	if not _mission_over:
+		return
+	var delta := Game.score - _settled
+	if delta > 0:
+		Game.add_bank(delta)
+		_settled = Game.score
+	var key := _score_key()
+	if Game.record(key, Game.score):
+		hud.set_best(Game.best(key))
 
 
 func _score_key() -> String:
@@ -1004,6 +1036,14 @@ func _on_building_collapsed() -> void:
 	Game.haptic(45)
 	hud.toast("COLLAPSE!")
 	hud.set_wreckage(float(buildings_down) / maxf(float(buildings_total), 1.0))
+	if _mission_over and buildings_down >= buildings_total:
+		# Nothing left to wreck: say so and point at the exit.
+		_settle_run()
+		var key := _score_key()
+		get_tree().create_timer(1.6, false, false, true).timeout.connect(
+			hud.show_result.bind(_last_success, Game.score, 1.0, hvt_killed, hvts.size(),
+				"" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""),
+				Game.best(key), false, true))
 
 
 func _on_tile_ignited(pos: Vector3) -> void:
@@ -1056,9 +1096,11 @@ func _check_mission_end() -> void:
 	var key := _score_key()
 	var new_best := Game.record(key, Game.score)
 	var best := Game.best(key)
-	Game.add_bank(Game.score)   # kept score goes to the garage bank
+	_settled = 0
+	_settle_run()   # kept score goes to the garage bank
 	hud.set_best(best)
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
+	hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
 	get_tree().create_timer(2.2, false, false, true).timeout.connect(
 		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best))
 
