@@ -20,6 +20,7 @@ signal boards_requested
 signal tutorial_requested
 
 var _score: Label
+var _locked: Label
 var _mult: Label
 var _chain_bar: ProgressBar
 var _wreck: Label
@@ -114,6 +115,8 @@ func _ready() -> void:
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tlp.add_child(tl)
 	_score = _label(tl, "0", 52, Color.WHITE)
+	_locked = _label(tl, "", 22, Color("E8C246"))
+	_locked.visible = false
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 12)
@@ -685,7 +688,14 @@ func _build_result(root: Control) -> void:
 	row.add_child(garage)
 
 
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false) -> void:
+## After the mission ends the HUD score keeps counting (it banks); this line
+## shows the number that went to BEST and the boards.
+func set_mission_score(n: int) -> void:
+	_locked.visible = n > 0
+	_locked.text = "MISSION  %s" % _fmt(n)
+
+
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false, total_score := 0) -> void:
 	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
 	_btn_continue.visible = false
 	if levelled:
@@ -697,7 +707,9 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 	else:
 		_result_title.text = "TARGETS %d/%d" % [killed, total]
 	_result_title.add_theme_color_override("font_color", Color("E8C246") if levelled else (Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A"))))
-	_result_body.text = "SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
+	_result_body.text = "MISSION SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
+	if total_score > score:
+		_result_body.text += "\nTOTAL BANKED  %s" % _fmt(total_score)
 	if total > 1:
 		_result_body.text += "\nTARGETS  %d / %d" % [killed, total]
 	if new_best:
@@ -1250,7 +1262,7 @@ func _fill_boards() -> void:
 
 # ---------------------------------------------------------------- name entry
 
-const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
+const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
 
 func _build_entry(root: Control) -> void:
 	_entry = _panel(root, 760, 720)

@@ -288,11 +288,11 @@ func _smoke_test() -> void:
 				mine += 1
 	Game.score += 777
 	_settle_run()
-	var raised := false
+	var locked := false
 	for e: Dictionary in Game.board("all"):
-		if int(e["id"]) == Game.run_id and int(e["score"]) == Game.score:
-			raised = true
-	print("[smoke] boards: entry shown ", entry, " entries ", mine, " raised on settle ", raised, " all size ", Game.board("all").size())
+		if int(e["id"]) == Game.run_id and int(e["score"]) == mission_score:
+			locked = true
+	print("[smoke] boards: entry shown ", entry, " entries ", mine, " entry locked at mission score ", locked, " (", mission_score, " vs live ", Game.score, ")")
 	hud.show_boards("all")
 	hud._boards.visible = false
 	for k: String in [_score_key(), "all"]:   # dev save: drop this run's entries
@@ -452,6 +452,8 @@ func _regenerate(new_seed: int) -> void:
 	hud.set_hvts(0, 0, hvts.size())
 	_mission_over = false
 	_settled = 0
+	mission_score = 0
+	hud.set_mission_score(0)
 	hud.set_continue("")
 	hud.hide_result()
 	if sniper_active:
@@ -708,18 +710,21 @@ func _on_next_map() -> void:
 ## been settled. Called at mission end and again when leaving the map, so a
 ## scorched-earth stay after the last HVT still counts.
 var _settled := 0
+var mission_score := 0   # score at the moment the last HVT resolved: what BEST and the boards see
 
 func _settle_run() -> void:
 	if not _mission_over:
 		return
+	# Everything banks (the garage rewards the scorched-earth stay); only the
+	# mission score counts for BEST and the boards (Joey, 2026-11-01: be
+	# strategic and destructive *before* the last HVT is dead).
 	var delta := Game.score - _settled
 	if delta > 0:
 		Game.add_bank(delta)
 		_settled = Game.score
 	var key := _score_key()
-	if Game.record(key, Game.score):
+	if Game.record(key, mission_score):
 		hud.set_best(Game.best(key))
-	Game.update_run(key, Game.score)
 
 
 ## Arcade name entry when the run makes a board (its tier/daily, or all-time).
@@ -729,10 +734,10 @@ func _maybe_enter_name() -> void:
 	var key := _score_key()
 	if Game.has_entry(key) or Game.has_entry("all"):
 		return
-	if not (Game.qualifies(key, Game.score) or Game.qualifies("all", Game.score)):
+	if not (Game.qualifies(key, mission_score) or Game.qualifies("all", mission_score)):
 		return
 	var where := ("DAILY " + Game.daily_date().substr(5)) if daily else String(Mission.tier(tier)["name"])
-	hud.show_entry("%s   ·   %s" % [where, _fmt_score(Game.score)])
+	hud.show_entry("%s   ·   %s" % [where, _fmt_score(mission_score)])
 
 
 func _fmt_score(n: int) -> String:
@@ -746,7 +751,7 @@ func _fmt_score(n: int) -> String:
 
 func _on_name_entered(name: String) -> void:
 	var key := _score_key()
-	var r := Game.submit(key, name, Game.score, hvt_killed, hvts.size(),
+	var r := Game.submit(key, name, mission_score, hvt_killed, hvts.size(),
 		("DAILY" if daily else String(Mission.tier(tier)["name"])))
 	var rank := int(r["rank"])
 	var all := int(r["all"])
@@ -1234,9 +1239,9 @@ func _on_building_collapsed() -> void:
 		_settle_run()
 		var key := _score_key()
 		get_tree().create_timer(1.6, false, false, true).timeout.connect(func() -> void:
-			hud.show_result(_last_success, Game.score, 1.0, hvt_killed, hvts.size(),
+			hud.show_result(_last_success, mission_score, 1.0, hvt_killed, hvts.size(),
 				"" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""),
-				Game.best(key), false, true)
+				Game.best(key), false, true, Game.score)
 			_maybe_enter_name())
 
 
@@ -1288,9 +1293,11 @@ func _check_mission_end() -> void:
 		return
 	_mission_over = true
 	_last_success = hvt_escaped == 0
+	mission_score = Game.score
+	hud.set_mission_score(mission_score)
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
 	var key := _score_key()
-	var new_best := Game.record(key, Game.score)
+	var new_best := Game.record(key, mission_score)
 	var best := Game.best(key)
 	_settled = 0
 	_settle_run()   # kept score goes to the garage bank
@@ -1298,7 +1305,7 @@ func _check_mission_end() -> void:
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
 	hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
 	get_tree().create_timer(2.2, false, false, true).timeout.connect(func() -> void:
-		hud.show_result(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best)
+		hud.show_result(hvt_escaped == 0, mission_score, wreck, hvt_killed, hvts.size(), next_name, best, new_best)
 		_maybe_enter_name())
 
 
@@ -1519,10 +1526,13 @@ func _sniper_shot(screen: Vector2) -> void:
 		dir.y = 0.0
 		dir = dir.normalized()
 		hvt.kill(dir * 14.0 + Vector3.UP * 9.0)
-		Game.add(2000, true, hit_pos + Vector3(0, 1, 0))
+		# A sniper kill is worth four times a bomb kill, plus two tokens: the
+		# designed path (flush → snipe) pays; bombing him is the fallback.
+		Game.add(4000, true, hit_pos + Vector3(0, 1, 0))
+		Game.add_tokens(2)
 		Sfx.play("sting")
 		Game.haptic(90)
-		hud.toast("TARGET DOWN", Color("E8473A"))
+		hud.toast("SNIPED  +2 TOKENS", Color("E8473A"))
 		_close_sniper_after(1.6)
 	else:
 		if hit_pos != Vector3.INF:
