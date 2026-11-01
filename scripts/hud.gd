@@ -17,6 +17,7 @@ signal title_requested
 signal howto_requested(on: bool)
 signal name_entered(name: String)
 signal boards_requested
+signal tutorial_requested
 
 var _score: Label
 var _mult: Label
@@ -61,6 +62,8 @@ var _title_bank: Label
 var _game_ui: Array[Control] = []
 var _howto: PanelContainer
 var _rampage: Label
+var _hint: Label
+var _hint_tw: Tween
 var _btn_continue: Button
 var _entry: PanelContainer
 var _entry_letters: Array[Label] = []
@@ -160,6 +163,28 @@ func _ready() -> void:
 	_btn_continue.pressed.connect(func() -> void: next_map_requested.emit())
 	root.add_child(_btn_continue)
 	_game_ui.append(_btn_continue)
+	# Tutorial hint: a backed line under the toast; stays until replaced or timed out.
+	_hint = _label(root, "", 30, Color("F2D872"))
+	_hint.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_hint.anchor_left = 0.0
+	_hint.anchor_right = 1.0
+	_hint.offset_left = 40
+	_hint.offset_right = -40
+	_hint.offset_top = top + 300
+	_hint.offset_bottom = top + 420
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var hsb := StyleBoxFlat.new()
+	hsb.bg_color = Color(0.1, 0.1, 0.12, 0.8)
+	hsb.set_corner_radius_all(16)
+	hsb.content_margin_left = 24
+	hsb.content_margin_right = 24
+	hsb.content_margin_top = 12
+	hsb.content_margin_bottom = 12
+	_hint.add_theme_stylebox_override("normal", hsb)
+	_hint.visible = false
+	_game_ui.append(_hint)
 	_rampage = _label(root, "", 40, Color("E8473A"))
 	_rampage.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_rampage.anchor_left = 0.0
@@ -352,6 +377,8 @@ func set_seed(s: int, mission := "", tier := 1, daily_date := "") -> void:
 	_tier_name = mission
 	if _daily_on:
 		_seed.text = "DAILY %s · %s" % [daily_date.substr(5), mission]
+	elif tier <= 0:
+		_seed.text = "%s · seed %d" % [mission, s]
 	else:
 		_seed.text = ("%s %d · seed %d" % [mission, tier, s]) if mission != "" else "seed %d" % s
 	_refresh_settings()
@@ -887,6 +914,12 @@ func _build_pause(root: Control) -> void:
 	boards.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	boards.pressed.connect(func() -> void: show_boards())
 	v.add_child(boards)
+	var tut := _button("TUTORIAL", Color("6E7462"), 560, 76)
+	tut.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tut.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		tutorial_requested.emit())
+	v.add_child(tut)
 	var mainmenu := _button("MAIN MENU", Color("6E7462"), 560, 76)
 	mainmenu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mainmenu.pressed.connect(func() -> void:
@@ -982,6 +1015,12 @@ func _build_title(root: Control) -> void:
 	play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	play.pressed.connect(func() -> void: play_requested.emit())
 	v.add_child(play)
+	var tut := _button("TUTORIAL", Color("3F6E91"), 560, 88)
+	tut.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tut.pressed.connect(func() -> void:
+		tutorial_requested.emit()
+		play_requested.emit())
+	v.add_child(tut)
 	var daily := _button("DAILY MAP  ☀", Color("8A7A2E"), 560, 96)
 	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	daily.pressed.connect(func() -> void:
@@ -1121,7 +1160,8 @@ func _build_boards(root: Control) -> void:
 	v.add_child(_boards_tabs)
 	_board_keys = [["ALL-TIME", "all"]]
 	for i in Mission.count():
-		_board_keys.append([String(Mission.tier(i)["name"]), "tier:%d" % i])
+		if not Mission.is_tutorial(i):
+			_board_keys.append([String(Mission.tier(i)["name"]), "tier:%d" % i])
 	_board_keys.append(["TODAY", "daily:" + Game.daily_date()])
 	for pair in _board_keys:
 		var b := _button(String(pair[0]), Color("3F6E91"), 0, 64)
@@ -1246,3 +1286,16 @@ func show_entry(info: String) -> void:
 		_entry_letters[i].text = LETTERS[_entry_idx[i]]
 	_entry_info.text = info
 	_entry.visible = true
+
+
+func set_hint(text: String) -> void:
+	if _hint_tw:
+		_hint_tw.kill()
+	_hint.text = text
+	_hint.visible = text != ""
+	_hint.modulate.a = 1.0
+	if text != "":
+		_hint_tw = create_tween()
+		_hint_tw.tween_interval(10.0)
+		_hint_tw.tween_property(_hint, "modulate:a", 0.0, 0.6)
+		_hint_tw.tween_callback(func() -> void: _hint.visible = false)

@@ -69,7 +69,8 @@ var sniper_active := false
 var sniper_rounds := SNIPER_ROUNDS
 var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
-var tier := 0                    # index into Mission.TIERS; NEXT MAP after a win advances it
+var tier := Mission.first_real()  # index into Mission.TIERS; NEXT MAP after a win advances it
+var _hints_shown: Array[String] = []
 var daily := false               # today's shared seed; best score kept per date
 var _last_success := false
 var hvt_killed := 0
@@ -152,13 +153,20 @@ func _ready() -> void:
 			hud.toast("NEED MORE SCORE", Color("E8473A")))
 	hud.daily_requested.connect(func() -> void:
 		daily = not daily
+		if daily and Mission.is_tutorial(tier):
+			tier = Mission.first_real()
 		_regenerate(Game.daily_seed(Game.daily_date()) if daily else randi()))
 	hud.tier_cycle_requested.connect(func() -> void:
 		tier = (tier + 1) % Mission.count()
 		_regenerate(randi()))
 	hud.play_requested.connect(func() -> void:
 		title_mode = false
-		hud.show_title(false))
+		hud.show_title(false)
+		_hint("start"))
+	hud.tutorial_requested.connect(func() -> void:
+		daily = false
+		tier = 0
+		_regenerate(randi()))
 	hud.title_requested.connect(func() -> void:
 		_settle_run()
 		title_mode = true
@@ -270,6 +278,18 @@ func _smoke_test() -> void:
 	var flipped := Game.setting("haptics") != h0
 	Game.set_setting("haptics", h0)
 	print("[smoke] pause ", paused, "->", get_tree().paused, " settings flip ", flipped, " music playing ", Sfx._music.playing)
+	for t in 3:   # tutorial maps: small, 1 HVT, AA/escort per the row
+		tier = t
+		_regenerate(1000 + t)
+		var aa := 0
+		var sold := get_tree().get_nodes_in_group("soldiers").size()
+		for n in get_tree().get_nodes_in_group("aa"):
+			if n is AaTurret:
+				aa += 1
+		print("[smoke] tutorial ", t + 1, ": buildings ", buildings_total, " hvts ", hvts.size(), " aa ", aa, " soldiers ", sold,
+				" weapon ", weapon, " hint '", hud._hint.text.substr(0, 30), "'")
+	tier = Mission.first_real()
+	_regenerate(randi())
 	time_of_day = 0.02   # midnight
 	await get_tree().create_timer(NightLights.STAGGER + 0.5).timeout
 	var lit_n := 0
@@ -405,7 +425,13 @@ func _regenerate(new_seed: int) -> void:
 	if sniper_active:
 		_exit_sniper()
 	_end_bullet_time()
-	hud.set_seed(seed_value, String(m["name"]), tier + 1, Game.daily_date() if daily else "")
+	hud.set_seed(seed_value, String(m["name"]), 0 if Mission.is_tutorial(tier) else tier - Mission.first_real() + 1, Game.daily_date() if daily else "")
+	_hints_shown.clear()
+	hud.set_hint("")
+	if m.has("weapon"):
+		weapon = Weapon[String(m["weapon"])]
+		hud.set_weapon(weapon)
+	_hint("start")
 	Game.best_for_label = Game.best(_score_key())
 	hud.set_best(Game.best_for_label)
 	if title_mode:
@@ -440,6 +466,14 @@ func _process(dt: float) -> void:
 		if Game.rampage_t <= 0.0:
 			hud.toast("RAMPAGE OVER", Color("E8A33A"))
 			hud.set_weapon(weapon)
+	if Mission.is_tutorial(tier) and not "aa_down" in _hints_shown and "start" in _hints_shown:
+		var live := false
+		for n in get_tree().get_nodes_in_group("aa"):
+			if n is AaTurret and not (n as AaTurret).is_dead:
+				live = true
+				break
+		if not live and Mission.tier(tier).get("hints", {}).has("aa_down"):
+			_hint("aa_down")
 	if title_mode:
 		# Slow drift over the map as the title backdrop.
 		_drift_t += dt
@@ -645,6 +679,8 @@ func _settle_run() -> void:
 
 ## Arcade name entry when the run makes a board (its tier/daily, or all-time).
 func _maybe_enter_name() -> void:
+	if Mission.is_tutorial(tier) and not daily:
+		return
 	var key := _score_key()
 	if Game.has_entry(key) or Game.has_entry("all"):
 		return
@@ -679,6 +715,18 @@ func _on_name_entered(name: String) -> void:
 		Sfx.play("ding", -2.0)
 
 
+## Tutorial hints: data in the tier row, shown once per map on the named event.
+func _hint(ev: String) -> void:
+	var m := Mission.tier(tier)
+	if not m.has("hints") or ev in _hints_shown or title_mode:
+		return
+	var hints: Dictionary = m["hints"]
+	if not hints.has(ev):
+		return
+	_hints_shown.append(ev)
+	hud.set_hint(String(hints[ev]))
+
+
 func _score_key() -> String:
 	return ("daily:" + Game.daily_date()) if daily else ("tier:%d" % tier)
 
@@ -696,6 +744,7 @@ func _fire_at(screen: Vector2) -> void:
 		if weapon == Weapon.RECON:
 			# Costs a pip: recon vs. strike is a real choice. Dies to AA like a Dart.
 			ReconDrone.launch_recon(self, _edge_point_toward(p), p)
+			_hint("recon")
 			return
 		if weapon == Weapon.THERMITE:
 			var t := ThermiteDrone.launch_thermite(self, _edge_point_toward(p), p)
@@ -999,6 +1048,7 @@ func _impact(missile: Node, marker: Node, pos: Vector3, radius: float, power: fl
 
 
 func explode(pos: Vector3, radius: float, power: float) -> void:
+	_hint("blast")
 	ExplosionFX.spawn(self, pos, radius)
 	var airburst := pos.y > 2.5
 	if not airburst:
@@ -1126,6 +1176,7 @@ func _on_hvt_exposed(h: Hvt) -> void:
 			_sniper_queue.append(h)
 		return
 	_enter_sniper(h)   # a paid scope upgrades to the real window on the spot
+	_hint("exposed")
 
 
 func _on_hvt_escaped(h: Hvt) -> void:
@@ -1141,6 +1192,7 @@ func _on_hvt_escaped(h: Hvt) -> void:
 
 func _on_hvt_killed(h: Hvt) -> void:
 	hvt_killed += 1
+	_hint("killed")
 	hud.set_hvts(hvt_killed, hvt_escaped, hvts.size())
 	if _bullet_time and h == hvt:
 		_end_bullet_time()

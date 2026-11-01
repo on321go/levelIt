@@ -12,6 +12,8 @@ const PILLAR := 0.45
 const WALL_T := 0.3
 
 
+static var _compound_aa := true
+
 static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, world_size: float, mission: Dictionary = {}) -> Dictionary:
 	var hvt_count: int = mission.get("hvt_count", 1)
 	var max_bases: int = mission.get("bases", 3)
@@ -19,6 +21,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var with_gunship: bool = mission.get("gunship", true)
 	var with_tankers: bool = mission.get("tankers", false)
 	var with_apc: bool = mission.get("apc", false)
+	# Tutorial knobs: cap the number of built lots (the rest is meadow), and
+	# strip the compound's AA / escort so the first maps teach one thing each.
+	var max_houses: int = mission.get("houses", -1)
+	_compound_aa = bool(mission.get("compound_aa", true))
+	var with_escort: bool = mission.get("escort", true)
+	var houses := 0
 	var stats := {"buildings": 0, "soldiers": 0, "barrels": 0}
 	var hvts: Array[Hvt] = []
 	var compounds: Array[Vector3] = []
@@ -141,7 +149,19 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 				else:
 					open_lots.append(lot)
 			_:
-				if r < 0.55:
+				if max_houses >= 0 and houses >= max_houses and depots < max_depots and absf(lot.x) <= CELL * 1.6 and absf(lot.z) <= CELL * 1.6:
+					# Tutorial: the depot (if the row wants one) goes in right after the houses.
+					depots += 1
+					_depot(world, rng, fg, cover, lot, stats)
+					squad_lots.append(lot)
+				elif max_houses >= 0 and (houses >= max_houses or absf(lot.x) > CELL * 1.6 or absf(lot.z) > CELL * 1.6):
+					# Tutorial: a handful of houses around the centre, meadow beyond.
+					if r < 0.5:
+						_grove(world, rng, fg, lot, rng.randi_range(3, 6))
+					else:
+						open_lots.append(lot)
+				elif (max_houses < 0 and r < 0.55) or (max_houses >= 0 and houses < max_houses and r < 0.9):
+					houses += 1
 					_house(world, rng, fg, cover, lot, not station_done, stats)
 					if station_done:
 						house_lots.append(lot)
@@ -249,11 +269,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		# armoured ride out if the heli goes down.
 		var tp: Vector3 = roads.snap(compounds[0])["pos"]
 		Tank.create_tank(world, cover, tp, roads)
-	for h in hvts:
-		var hp := h.compound.global_position
-		var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
-		esc.escort_target = h
-		stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
+	if with_escort:
+		for h in hvts:
+			var hp := h.compound.global_position
+			var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
+			esc.escort_target = h
+			stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
 	return stats
 
 
@@ -1098,9 +1119,10 @@ static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid,
 				if mi:
 					mi.material_override = Palette.mat(Color("ECEBEE"))
 	# Compound AA: one turret in a yard corner so drones can't flush the HVT for free.
-	var cx := -1.0 if lot.x > 0.0 else 1.0
-	var cz := -1.0 if lot.z > 0.0 else 1.0
-	world.add_child(AaTurret.create(lot + Vector3(cx * 3.6, 0, cz * 3.6)))
+	if _compound_aa:
+		var cx := -1.0 if lot.x > 0.0 else 1.0
+		var cz := -1.0 if lot.z > 0.0 else 1.0
+		world.add_child(AaTurret.create(lot + Vector3(cx * 3.6, 0, cz * 3.6)))
 	var pad := Helipad.create(lz)
 	world.add_child(pad)
 	var hvt := Hvt.create(lot, compound, pad)

@@ -5,6 +5,41 @@ extends RefCounted
 ## Keep this data-only; behaviour lives in WorldGen recipes keyed by `recipe`.
 
 const TIERS: Array[Dictionary] = [
+	# Tutorials (Joey, 2026-11-01): tiny suburbs that teach one thing each.
+	# `hints` are shown by Main on the named event, once per map.
+	{
+		"name": "TRAINING 1", "recipe": "suburbs", "tutorial": true,
+		"hvt_count": 1, "houses": 3, "bases": 0, "depots": 0, "gunship": false,
+		"compound_aa": false, "escort": false, "weapon": "DRONE",
+		"hints": {
+			"start": "TAP A HOUSE. DRONES ARE FREE — THREE PIPS THAT RECHARGE.",
+			"blast": "ORDNANCE COSTS ◆ TOKENS. WRECKING EARNS THEM. TRY HELLFIRE ON THE NEXT HOUSE.",
+			"exposed": "HE'S RUNNING FOR THE HELICOPTER. DRAG TO AIM, LET GO TO FIRE.",
+			"killed": "TARGET DOWN. TAP NEXT ▶ WHEN YOU'RE DONE WRECKING.",
+		},
+	},
+	{
+		"name": "TRAINING 2", "recipe": "suburbs", "tutorial": true,
+		"hvt_count": 1, "houses": 4, "bases": 0, "depots": 1, "gunship": false,
+		"compound_aa": true, "escort": false, "weapon": "HELLFIRE",
+		"hints": {
+			"start": "THE RED DOME IS AA — DRONES DIE INSIDE IT. HIT THE TURRET WITH A HELLFIRE FIRST.",
+			"aa_down": "DOME'S GONE. NOW THE DRONES CAN REACH THAT HOUSE. RED BARRELS PAY A ◆ TOKEN EACH.",
+			"exposed": "SCOPE'S UP. DRAG TO AIM, LET GO TO FIRE.",
+			"killed": "TARGET DOWN. NEXT ▶ WHEN YOU'RE READY.",
+		},
+	},
+	{
+		"name": "TRAINING 3", "recipe": "suburbs", "tutorial": true,
+		"hvt_count": 1, "houses": 6, "bases": 0, "depots": 1, "gunship": false,
+		"compound_aa": true, "escort": true, "weapon": "RECON",
+		"hints": {
+			"start": "HE'S IN ONE OF THESE HOUSES. SEND A RECON DRONE — IT MARKS WHAT'S UNDER THE ROOFS.",
+			"recon": "RED DIAMOND = TARGET. CLEAR THE AA, THEN HIT THE HOUSE.",
+			"exposed": "BODYGUARDS BLOCK THE SHOT. DROP THEM FIRST, OR TAP BOMBS AND USE ORDNANCE.",
+			"killed": "THAT'S THE GAME. NEXT ▶ TAKES YOU TO THE SUBURBS.",
+		},
+	},
 	{
 		"name": "SUBURBS", "recipe": "suburbs",
 		"hvt_count": 3, "bases": 3, "depots": 3, "gunship": true,
@@ -24,6 +59,18 @@ const TIERS: Array[Dictionary] = [
 		"hesco": true, "tank": true,
 	},
 ]
+
+
+## Index of the first non-tutorial tier (where PLAY starts).
+static func first_real() -> int:
+	for i in TIERS.size():
+		if not bool(TIERS[i].get("tutorial", false)):
+			return i
+	return 0
+
+
+static func is_tutorial(i: int) -> bool:
+	return bool(tier(i).get("tutorial", false))
 
 
 static func tier(i: int) -> Dictionary:
