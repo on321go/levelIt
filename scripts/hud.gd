@@ -19,7 +19,7 @@ var _chain_bar: ProgressBar
 var _wreck: Label
 var _hvts: Label
 var _btn_next: Button
-var _seed: Button
+var _seed: Label
 var _meter: ProgressBar
 var _tokens: Label
 var _cool: ProgressBar
@@ -56,6 +56,7 @@ var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
 
 const BTN_H := 104.0
 const BTN_W := 260.0
+const MENU_BTN := 108.0
 
 
 func _ready() -> void:
@@ -91,9 +92,20 @@ func _ready() -> void:
 	_chain_bar = _bar(Vector2(150, 12), Color("E8A33A"))
 	_chain_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_chain_bar)
-	_btn_pause = _flat_button(tl, "❚❚  PAUSE", Color(1, 1, 1, 0.7))
-	_btn_pause.alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	# One big, obvious control: the menu. Everything that used to be a flat
+	# label up here (pause, daily, garage, boost, new map, tier picker) lives
+	# in the menu panel now.
+	_btn_pause = _button("☰", Color(0.1, 0.1, 0.12, 0.82), MENU_BTN, MENU_BTN)
+	_btn_pause.add_theme_font_size_override("font_size", 52)
+	_btn_pause.anchor_left = 1.0
+	_btn_pause.anchor_right = 1.0
+	_btn_pause.offset_left = -(margin + MENU_BTN)
+	_btn_pause.offset_right = -margin
+	_btn_pause.offset_top = top
+	_btn_pause.offset_bottom = top + MENU_BTN
 	_btn_pause.pressed.connect(func() -> void: pause_requested.emit(true))
+	root.add_child(_btn_pause)
 
 	var tr := VBoxContainer.new()
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -101,7 +113,7 @@ func _ready() -> void:
 	tr.anchor_right = 1.0
 	tr.offset_left = -640
 	tr.offset_right = -margin
-	tr.offset_top = top
+	tr.offset_top = top + MENU_BTN + 10.0
 	tr.offset_bottom = top + 300
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # never spill past the right edge
 	root.add_child(tr)
@@ -109,47 +121,8 @@ func _ready() -> void:
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hvts = _label(tr, "", 26, Color("E8473A"))
 	_hvts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	# Tier label doubles as a dev picker: tap to cycle tiers without winning.
-	_seed = Button.new()
-	_seed.flat = true
-	_seed.focus_mode = Control.FOCUS_NONE
-	_seed.custom_minimum_size = Vector2(0, 44)
-	_seed.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_seed.add_theme_font_size_override("font_size", 20)
-	_seed.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	_seed.add_theme_color_override("font_hover_color", Color(1, 1, 1, 0.9))
-	_seed.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
-	_seed.pressed.connect(func() -> void: tier_cycle_requested.emit())
-	tr.add_child(_seed)
-	# NEW MAP is a dev button; it lives up here with the tier picker now.
-	var btn_new := Button.new()
-	btn_new.text = "NEW MAP  ↻"
-	btn_new.flat = true
-	btn_new.focus_mode = Control.FOCUS_NONE
-	btn_new.custom_minimum_size = Vector2(0, 44)
-	btn_new.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	btn_new.add_theme_font_size_override("font_size", 20)
-	btn_new.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	btn_new.add_theme_color_override("font_hover_color", Color(1, 1, 1, 0.9))
-	btn_new.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1.0))
-	btn_new.pressed.connect(func() -> void: new_map_requested.emit())
-	tr.add_child(btn_new)
-	var btn_daily := Button.new()
-	btn_daily.text = "DAILY  ☀"
-	btn_daily.flat = true
-	btn_daily.focus_mode = Control.FOCUS_NONE
-	btn_daily.custom_minimum_size = Vector2(0, 44)
-	btn_daily.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	btn_daily.add_theme_font_size_override("font_size", 20)
-	btn_daily.add_theme_color_override("font_color", Color("E8C246"))
-	btn_daily.add_theme_color_override("font_hover_color", Color("F4D86A"))
-	btn_daily.add_theme_color_override("font_pressed_color", Color.WHITE)
-	btn_daily.pressed.connect(func() -> void: daily_requested.emit())
-	tr.add_child(btn_daily)
-	var btn_garage := _flat_button(tr, "GARAGE  ◇", Color("9FD0E0"))
-	btn_garage.pressed.connect(func() -> void: show_shop("garage"))
-	var btn_boost := _flat_button(tr, "BOOST  ▲", Color("F2A65A"))
-	btn_boost.pressed.connect(func() -> void: show_shop("boost"))
+	_seed = _label(tr, "", 20, Color(1, 1, 1, 0.7))
+	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
@@ -323,11 +296,17 @@ func set_hvts(killed: int, escaped: int, total: int) -> void:
 	_hvts.text = "HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")
 
 
+var _daily_on := false
+var _tier_name := ""
+
 func set_seed(s: int, mission := "", tier := 1, daily_date := "") -> void:
-	if daily_date != "":
-		_seed.text = "DAILY %s · %s  ▸" % [daily_date.substr(5), mission]
+	_daily_on = daily_date != ""
+	_tier_name = mission
+	if _daily_on:
+		_seed.text = "DAILY %s · %s" % [daily_date.substr(5), mission]
 	else:
-		_seed.text = ("%s %d · seed %d  ▸" % [mission, tier, s]) if mission != "" else "seed %d" % s
+		_seed.text = ("%s %d · seed %d" % [mission, tier, s]) if mission != "" else "seed %d" % s
+	_refresh_settings()
 
 
 func set_best(b: int) -> void:
@@ -775,10 +754,10 @@ func _build_pause(root: Control) -> void:
 	_pause.anchor_right = 0.5
 	_pause.anchor_top = 0.5
 	_pause.anchor_bottom = 0.5
-	_pause.offset_left = -340
-	_pause.offset_right = 340
-	_pause.offset_top = -330
-	_pause.offset_bottom = 330
+	_pause.offset_left = -400
+	_pause.offset_right = 400
+	_pause.offset_top = -560
+	_pause.offset_bottom = 560
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.1, 0.1, 0.12, 0.94)
 	sb.set_corner_radius_all(24)
@@ -789,40 +768,87 @@ func _build_pause(root: Control) -> void:
 	_pause.add_theme_stylebox_override("panel", sb)
 	root.add_child(_pause)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 18)
+	v.add_theme_constant_override("separation", 16)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	_pause.add_child(v)
 	var title := _label(v, "PAUSED", 44, Color.WHITE)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	for pair: Array in [["sound", "SOUND"], ["music", "MUSIC"], ["haptics", "HAPTICS"]]:
-		var key: String = pair[0]
-		var b := _button("", Color("3F6E91"), 420, 88)
-		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		b.pressed.connect(func() -> void:
-			Game.set_setting(key, not Game.setting(key))
-			_refresh_settings())
-		v.add_child(b)
-		_setting_btns[key] = [b, String(pair[1])]
-	var resume := _button("RESUME", Color("2FAF8E"), 420, 96)
+
+	var resume := _button("RESUME", Color("2FAF8E"), 560, 104)
 	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	resume.pressed.connect(func() -> void: pause_requested.emit(false))
 	v.add_child(resume)
-	var restart := _button("NEW MAP", Color("6E7462"), 420, 76)
-	restart.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	restart.pressed.connect(func() -> void:
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
+	var garage := _button("GARAGE", Color("3F8FA8"), 272, 96)
+	garage.pressed.connect(func() -> void: show_shop("garage"))
+	row.add_child(garage)
+	var boost := _button("BOOST", Color("C9602A"), 272, 96)
+	boost.pressed.connect(func() -> void: show_shop("boost"))
+	row.add_child(boost)
+
+	var daily := _button("", Color("8A7A2E"), 560, 88)
+	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	daily.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		daily_requested.emit())
+	v.add_child(daily)
+	_setting_btns["_daily"] = [daily, "DAILY MAP"]
+
+	var row2 := HBoxContainer.new()
+	row2.alignment = BoxContainer.ALIGNMENT_CENTER
+	row2.add_theme_constant_override("separation", 16)
+	v.add_child(row2)
+	var newmap := _button("NEW MAP", Color("6E7462"), 272, 88)
+	newmap.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		new_map_requested.emit())
-	v.add_child(restart)
+	row2.add_child(newmap)
+	var tierb := _button("", Color("6E7462"), 272, 88)
+	tierb.add_theme_font_size_override("font_size", 24)
+	tierb.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		tier_cycle_requested.emit())
+	row2.add_child(tierb)
+	_setting_btns["_tier"] = [tierb, "TIER"]
+
+	var sep := _label(v, "SETTINGS", 24, Color(1, 1, 1, 0.55))
+	sep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row3 := HBoxContainer.new()
+	row3.alignment = BoxContainer.ALIGNMENT_CENTER
+	row3.add_theme_constant_override("separation", 12)
+	v.add_child(row3)
+	for pair: Array in [["sound", "SOUND"], ["music", "MUSIC"], ["haptics", "HAPTICS"]]:
+		var key: String = pair[0]
+		var b := _button("", Color("3F6E91"), 176, 96)
+		b.add_theme_font_size_override("font_size", 22)
+		b.pressed.connect(func() -> void:
+			Game.set_setting(key, not Game.setting(key))
+			_refresh_settings())
+		row3.add_child(b)
+		_setting_btns[key] = [b, String(pair[1])]
 	_refresh_settings()
 
 
 func _refresh_settings() -> void:
+	if _setting_btns.is_empty():
+		return
 	for key: String in _setting_btns.keys():
 		var e: Array = _setting_btns[key]
 		var b: Button = e[0]
-		var on := Game.setting(key)
-		b.text = "%s   %s" % [String(e[1]), "ON" if on else "OFF"]
-		b.modulate.a = 1.0 if on else 0.55
+		if key == "_daily":
+			b.text = "DAILY MAP   %s" % ("ON — BACK TO LADDER" if _daily_on else "OFF")
+			b.modulate.a = 1.0
+		elif key == "_tier":
+			b.text = "TIER ▸  %s" % _tier_name
+			b.modulate.a = 1.0
+		else:
+			var on := Game.setting(key)
+			b.text = "%s\n%s" % [String(e[1]), "ON" if on else "OFF"]
+			b.modulate.a = 1.0 if on else 0.55
 
 
 func show_pause(on: bool) -> void:
