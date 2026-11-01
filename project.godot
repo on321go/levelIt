@@ -16,7 +16,7 @@ boot_splash/show_image=false
 config/name="blowitup"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
-config/icon="res://icon.svg"
+config/icon="res://icon.png"
 
 [autoload]
 
