@@ -10,6 +10,11 @@ const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
 const ROVER_R := 5.0             # ground drone blast: between Hellfire and Tomahawk
 const ROVER_POWER := 1.4
+## Where rovers enter. "camera": the road nearest the bottom of the view, so
+## every run crosses the map (the gauntlet; current). "nearest": the map edge
+## nearest the tap, so routes are short and vary with the target. Joey is
+## undecided (2026-11-01) — flip and play.
+const ROVER_ENTRY := "camera"
 var roads: RoadNet = null
 const GUNRUN_MIN := 6.0          # shortest strip that fires (m)
 const GUNRUN_MAX := 30.0         # longer drags are cut here
@@ -1055,6 +1060,11 @@ func _on_thermite_drip(pos: Vector3, hit: Object) -> void:
 ## grid to the road point nearest the tap, then straight across to it.
 func _rover(p: Vector3) -> void:
 	var entry := _edge_point_toward(p)
+	if ROVER_ENTRY == "nearest":
+		# Nearest map edge to the tap: push the tap point out to the boundary
+		# along its dominant axis, then snap to the road grid there.
+		var half := WORLD * 0.5 + 4.0
+		entry = Vector3(signf(p.x) * half, 0.0, p.z) if absf(p.x) > absf(p.z) else Vector3(p.x, 0.0, signf(p.z) * half)
 	var start: Vector3 = roads.snap(entry)["pos"] if roads else entry
 	var near_tap: Vector3 = roads.snap(p)["pos"] if roads else p
 	var wps: Array[Vector3] = roads.route(start, near_tap) if roads else []
