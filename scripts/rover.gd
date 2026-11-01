@@ -10,7 +10,7 @@ extends Node3D
 signal detonated(pos: Vector3)
 signal destroyed(pos: Vector3)
 
-const SPEED := 7.0
+const SPEED := 14.0           # doubled on device feedback (2026-11-01)
 const TROOP_RANGE := 7.0
 const ARMOUR_RANGE := 12.0
 const TROOP_RATE := 0.1       # lock/s per soldier in range (4 men ≈ 2.5 s: a drive-by survives, a stop does not)
@@ -48,41 +48,41 @@ static func launch(parent: Node, start: Vector3, waypoints: Array[Vector3], to: 
 func _build() -> void:
 	var hull := MeshInstance3D.new()
 	var hm := BoxMesh.new()
-	hm.size = Vector3(1.2, 0.55, 1.9)
+	hm.size = Vector3(0.85, 0.4, 1.35)
 	hull.mesh = hm
-	hull.position.y = 0.55
+	hull.position.y = 0.4
 	hull.material_override = Palette.mat(Palette.ARMY_PANTS)
 	add_child(hull)
 	for sx: float in [-1.0, 1.0]:
 		var track := MeshInstance3D.new()
 		var tm := BoxMesh.new()
-		tm.size = Vector3(0.35, 0.45, 2.1)
+		tm.size = Vector3(0.26, 0.34, 1.5)
 		track.mesh = tm
-		track.position = Vector3(sx * 0.72, 0.28, 0.0)
+		track.position = Vector3(sx * 0.52, 0.2, 0.0)
 		track.material_override = Palette.mat(Palette.CHAR)
 		add_child(track)
 	var box := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.8, 0.4, 0.9)
+	bm.size = Vector3(0.56, 0.3, 0.65)
 	box.mesh = bm
-	box.position = Vector3(0, 1.0, 0.2)
+	box.position = Vector3(0, 0.74, 0.15)
 	box.material_override = Palette.mat(Palette.BARREL)   # the payload, red
 	add_child(box)
 	var mast := MeshInstance3D.new()
 	var mm := BoxMesh.new()
-	mm.size = Vector3(0.05, 1.2, 0.05)
+	mm.size = Vector3(0.04, 0.9, 0.04)
 	mast.mesh = mm
-	mast.position = Vector3(-0.4, 1.4, -0.6)
+	mast.position = Vector3(-0.3, 1.0, -0.45)
 	mast.material_override = Palette.mat(Palette.CHAR)
 	add_child(mast)
 	_light = MeshInstance3D.new()
 	var lm := SphereMesh.new()
-	lm.radius = 0.14
-	lm.height = 0.28
+	lm.radius = 0.11
+	lm.height = 0.22
 	lm.radial_segments = 8
 	lm.rings = 4
 	_light.mesh = lm
-	_light.position = Vector3(0, 1.3, 0.2)
+	_light.position = Vector3(0, 0.98, 0.15)
 	_light.material_override = NightLights.lit_mat(false)
 	add_child(_light)
 
