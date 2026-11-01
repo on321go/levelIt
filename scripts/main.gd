@@ -114,6 +114,17 @@ func _ready() -> void:
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
 	hud.scope_requested.connect(open_scope)
+	hud.upgrade_requested.connect(func(key: String) -> void:
+		if Game.buy_upgrade(key):
+			Sfx.play("ding", -4.0)
+		else:
+			hud.toast("NEED MORE BANK", Color("E8473A")))
+	hud.boost_requested.connect(func(key: String) -> void:
+		if Game.buy_boost(key):
+			Sfx.play("ding", -4.0)
+			hud.toast("%s" % String(Game.BOOSTS[key]["name"]), Color("E8C246"))
+		else:
+			hud.toast("NEED MORE SCORE", Color("E8473A")))
 	hud.daily_requested.connect(func() -> void:
 		daily = not daily
 		_regenerate(Game.daily_seed(Game.daily_date()) if daily else randi()))
@@ -165,6 +176,17 @@ func _smoke_test() -> void:
 	g.downed.connect(_on_gunrun_downed)
 	await get_tree().create_timer(6.0).timeout
 	print("[smoke] after gun run: hits ", _gunrun_hits, " score ", Game.score - t0, " down ", buildings_down, " jet alive ", is_instance_valid(g))
+	var sc := Game.score
+	var ok_b := Game.buy_boost("radius")
+	var lv := Game.level("pips")
+	Game.add_bank(int(Game.UPGRADES["pips"]["costs"][lv]) if lv < Game.max_level("pips") else 0)
+	var ok_u := Game.buy_upgrade("pips")
+	print("[smoke] shop: boost ", ok_b, " score ", sc, "->", Game.score, " blast x", Game.blast_mult(),
+			" upgrade ", ok_u, " pips lvl ", lv, "->", Game.level("pips"), " recharge x", Game.pip_recharge_mult(), " bank ", Game.bank())
+	Game._save.set_value("garage", "pips", lv)   # leave the dev save as we found it
+	Game._save.save(Game.SAVE_PATH)
+	hud.show_shop("garage")
+	hud.show_shop("boost")
 	time_of_day = 0.02   # midnight
 	await get_tree().create_timer(NightLights.STAGGER + 0.5).timeout
 	var lit_n := 0
@@ -317,11 +339,12 @@ func _process(dt: float) -> void:
 		cooldown = maxf(cooldown - dt, 0.0)
 		hud.set_cooldown(cooldown / cooldown_total)
 	if drone_pips < DRONE_PIPS:
+		var recharge := DRONE_RECHARGE * Game.pip_recharge_mult()
 		_pip_t += dt
-		if _pip_t >= DRONE_RECHARGE:
-			_pip_t -= DRONE_RECHARGE
+		if _pip_t >= recharge:
+			_pip_t -= recharge
 			drone_pips += 1
-		hud.set_drone_pips(drone_pips, _pip_t / DRONE_RECHARGE)
+		hud.set_drone_pips(drone_pips, _pip_t / recharge)
 	shake = maxf(shake - dt * 1.6, 0.0)
 	cam.size = lerpf(cam.size, cam_size, minf(dt * 10.0, 1.0))
 	cam.position = Vector3(0, 0, CAM_DIST) + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake
@@ -514,7 +537,7 @@ func _fire_at(screen: Vector2) -> void:
 			hud.toast("RECHARGING", Color("7EC3D6"))
 			return
 		drone_pips -= 1
-		hud.set_drone_pips(drone_pips, _pip_t / DRONE_RECHARGE)
+		hud.set_drone_pips(drone_pips, _pip_t / (DRONE_RECHARGE * Game.pip_recharge_mult()))
 		if weapon == Weapon.RECON:
 			# Costs a pip: recon vs. strike is a real choice. Dies to AA like a Dart.
 			ReconDrone.launch_recon(self, _edge_point_toward(p), p)
@@ -541,14 +564,14 @@ func _fire_at(screen: Vector2) -> void:
 				return
 			cooldown_total = 0.9
 			cooldown = cooldown_total
-			_missile(gun.predict(0.4) if gun else p, 0.4, 3.5, 1.0, 0.25)
+			_missile(gun.predict(0.4) if gun else p, 0.4, 3.5 * Game.blast_mult(), 1.0, 0.25)
 		Weapon.TOMAHAWK:
 			if not Game.spend_tokens(Game.TOMAHAWK_COST):
 				hud.toast("NEED %d TOKENS" % Game.TOMAHAWK_COST, Color("E8473A"))
 				return
 			cooldown_total = 1.6
 			cooldown = cooldown_total
-			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0, 1.9, 0.5)
+			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0 * Game.blast_mult(), 1.9, 0.5)
 		Weapon.HOWITZER:
 			if not Game.spend_tokens(Game.HOWITZER_COST):
 				hud.toast("NEED %d TOKENS" % Game.HOWITZER_COST, Color("E8473A"))
@@ -694,7 +717,7 @@ func _on_gunrun_downed(pos: Vector3) -> void:
 
 
 func _on_drone_impact(pos: Vector3) -> void:
-	explode(pos, 2.2, 0.75)
+	explode(pos, 2.2 * Game.blast_mult(), 0.75)
 
 
 ## One thermite droplet landed. Whatever it touched burns fast and spreads
@@ -758,7 +781,7 @@ func _howitzer(p: Vector3, gun: Gunship) -> void:
 			if world == null:
 				return
 			Sfx.play("whoosh", -6.0, 0.2)
-			_missile(tgt, flight - 0.5 * i, 3.2, 0.9, 0.3, false))
+			_missile(tgt, flight - 0.5 * i, 3.2 * Game.blast_mult(), 0.9, 0.3, false))
 	get_tree().create_timer(0.7 + 0.5 * (HOWITZER_SHELLS - 1) + 0.2).timeout.connect(ring.queue_free)
 
 
@@ -968,6 +991,7 @@ func _check_mission_end() -> void:
 	var key := _score_key()
 	var new_best := Game.record(key, Game.score)
 	var best := Game.best(key)
+	Game.add_bank(Game.score)   # kept score goes to the garage bank
 	hud.set_best(best)
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
 	get_tree().create_timer(2.2, true, false, true).timeout.connect(
@@ -1017,7 +1041,7 @@ func open_scope() -> void:
 	_bullet_time = false
 	_sniper_closing = false
 	_sniper_t = 0.0
-	sniper_rounds = SNIPER_ROUNDS
+	sniper_rounds = SNIPER_ROUNDS + Game.extra_rounds()
 	Engine.time_scale = SNIPER_TIME_SCALE
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
@@ -1040,7 +1064,7 @@ func _enter_sniper(h: Hvt) -> void:
 	_bullet_time = false
 	_sniper_closing = false
 	_sniper_t = 0.0
-	sniper_rounds = SNIPER_ROUNDS
+	sniper_rounds = SNIPER_ROUNDS + Game.extra_rounds()
 	Engine.time_scale = SNIPER_TIME_SCALE
 	# Scope sits behind-and-above relative to the current isometric view.
 	var fwd := -cam.global_transform.basis.z

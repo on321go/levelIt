@@ -9,6 +9,8 @@ signal next_map_requested
 signal tier_cycle_requested
 signal scope_requested
 signal daily_requested
+signal upgrade_requested(key: String)
+signal boost_requested(key: String)
 
 var _score: Label
 var _mult: Label
@@ -39,6 +41,11 @@ var _result: PanelContainer
 var _result_title: Label
 var _result_body: Label
 var _cross: Control
+var _shop: PanelContainer
+var _shop_title: Label
+var _shop_info: Label
+var _shop_rows: VBoxContainer
+var _shop_kind := ""   # "garage" or "boost"
 var _line: Line2D
 var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
@@ -131,6 +138,10 @@ func _ready() -> void:
 	btn_daily.add_theme_color_override("font_pressed_color", Color.WHITE)
 	btn_daily.pressed.connect(func() -> void: daily_requested.emit())
 	tr.add_child(btn_daily)
+	var btn_garage := _flat_button(tr, "GARAGE  ◇", Color("9FD0E0"))
+	btn_garage.pressed.connect(func() -> void: show_shop("garage"))
+	var btn_boost := _flat_button(tr, "BOOST  ▲", Color("F2A65A"))
+	btn_boost.pressed.connect(func() -> void: show_shop("boost"))
 	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
@@ -226,6 +237,10 @@ func _ready() -> void:
 
 	_build_scope(root)
 	_build_result(root)
+	_build_shop(root)
+	Game.upgrades_changed.connect(func() -> void:
+		if _shop.visible:
+			_fill_shop())
 
 	var tokrow := VBoxContainer.new()
 	tokrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -548,9 +563,12 @@ func crosshair_pos() -> Vector2:
 	return _cross.position
 
 
+var _rounds_max := 3
+
 func set_rounds(n: int) -> void:
+	_rounds_max = maxi(_rounds_max, n)
 	var s := ""
-	for i in 3:
+	for i in _rounds_max:
 		s += ("▮ " if i < n else "▯ ")
 	_rounds.text = s.strip_edges()
 
@@ -562,8 +580,8 @@ func _build_result(root: Control) -> void:
 	_result.anchor_right = 0.5
 	_result.anchor_top = 0.5
 	_result.anchor_bottom = 0.5
-	_result.offset_left = -300
-	_result.offset_right = 300
+	_result.offset_left = -400
+	_result.offset_right = 400
 	_result.offset_top = -220
 	_result.offset_bottom = 220
 	var sb := StyleBoxFlat.new()
@@ -595,6 +613,10 @@ func _build_result(root: Control) -> void:
 	keep.custom_minimum_size = Vector2(260, 76)
 	keep.pressed.connect(hide_result)
 	row.add_child(keep)
+	var garage := _button("GARAGE", Color("3F8FA8"))
+	garage.custom_minimum_size = Vector2(200, 76)
+	garage.pressed.connect(func() -> void: show_shop("garage"))
+	row.add_child(garage)
 
 
 func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false) -> void:
@@ -618,3 +640,117 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 
 func hide_result() -> void:
 	_result.visible = false
+
+
+func _flat_button(parent: Node, text: String, color: Color) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.flat = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, 44)
+	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.add_theme_font_size_override("font_size", 20)
+	b.add_theme_color_override("font_color", color)
+	b.add_theme_color_override("font_hover_color", color.lightened(0.2))
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	parent.add_child(b)
+	return b
+
+
+# ---------------------------------------------------------------- shop (garage / boosts)
+
+func _build_shop(root: Control) -> void:
+	_shop = PanelContainer.new()
+	_shop.visible = false
+	_shop.anchor_left = 0.5
+	_shop.anchor_right = 0.5
+	_shop.anchor_top = 0.5
+	_shop.anchor_bottom = 0.5
+	_shop.offset_left = -480
+	_shop.offset_right = 480
+	_shop.offset_top = -380
+	_shop.offset_bottom = 380
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.94)
+	sb.set_corner_radius_all(24)
+	sb.content_margin_left = 32
+	sb.content_margin_right = 32
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	_shop.add_theme_stylebox_override("panel", sb)
+	root.add_child(_shop)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 16)
+	_shop.add_child(v)
+	_shop_title = _label(v, "", 44, Color.WHITE)
+	_shop_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_shop_info = _label(v, "", 24, Color(1, 1, 1, 0.75))
+	_shop_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_shop_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_shop_rows = VBoxContainer.new()
+	_shop_rows.add_theme_constant_override("separation", 14)
+	_shop_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_shop_rows)
+	var close := _button("CLOSE", Color("6E7462"))
+	close.custom_minimum_size = Vector2(220, 76)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func() -> void: _shop.visible = false)
+	v.add_child(close)
+
+
+func show_shop(kind: String) -> void:
+	_shop_kind = kind
+	_fill_shop()
+	_shop.visible = true
+
+
+func _fill_shop() -> void:
+	for c in _shop_rows.get_children():
+		c.queue_free()
+	var garage := _shop_kind == "garage"
+	_shop_title.text = "GARAGE" if garage else "BOOST"
+	if garage:
+		_shop_info.text = "BANK  %s\nKept score banks at every mission end. Tiers are permanent." % _fmt(Game.bank())
+	else:
+		_shop_info.text = "SCORE  %s\nPaid from your live score — what you keep is what posts as BEST and banks." % _fmt(Game.score)
+	var table: Dictionary = Game.UPGRADES if garage else Game.BOOSTS
+	for key: String in table.keys():
+		var d: Dictionary = table[key]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 18)
+		_shop_rows.add_child(row)
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(col)
+		var name_l := _label(col, String(d["name"]), 30, Color.WHITE)
+		var sub := ""
+		var btn_text := ""
+		var can := false
+		if garage:
+			var lvl := Game.level(key)
+			var mx := Game.max_level(key)
+			var dots := ""
+			for i in mx:
+				dots += "● " if i < lvl else "○ "
+			name_l.text = "%s  %s" % [String(d["name"]), dots.strip_edges()]
+			sub = String(d["per"])
+			var cost := Game.upgrade_cost(key)
+			btn_text = "MAXED" if cost < 0 else ("BUY  %s" % _fmt(cost))
+			can = cost >= 0 and Game.bank() >= cost
+		else:
+			sub = String(d["desc"])
+			var cost := int(d["cost"])
+			var owned := Game.boosts.has(key)
+			btn_text = "OWNED" if owned else ("BUY  %s" % _fmt(cost))
+			can = not owned and Game.score >= cost
+		_label(col, sub, 22, Color(1, 1, 1, 0.65))
+		var b := _button(btn_text, Color("3F72E0") if garage else Color("C9602A"), 300, 88)
+		b.disabled = not can
+		b.modulate.a = 1.0 if can else 0.45
+		var k := key
+		b.pressed.connect(func() -> void:
+			if garage:
+				upgrade_requested.emit(k)
+			else:
+				boost_requested.emit(k))
+		row.add_child(b)

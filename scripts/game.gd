@@ -20,6 +20,23 @@ const HOWITZER_COST := 2
 const GUNRUN_COST := 3
 const DEBRIS_CAP := 170
 
+# ---------------------------------------------------------------- upgrades
+## Permanent tiers are bought in the Garage from the BANK (kept score, banked
+## at every mission end). Boosts are bought mid-run from the live score and
+## last the run; spending lowers the score that posts as BEST and banks.
+const UPGRADES: Dictionary = {
+	"radius": {"name": "BLAST RADIUS", "per": "+10% radius per tier", "costs": [4000, 10000, 20000]},
+	"pips": {"name": "PIP RECHARGE", "per": "15% faster per tier", "costs": [3000, 8000, 16000]},
+	"rounds": {"name": "SNIPER ROUNDS", "per": "+1 round per tier", "costs": [5000, 15000]},
+}
+const BOOSTS: Dictionary = {
+	"radius": {"name": "BIG BOOM", "desc": "+15% blast radius this run", "cost": 2500},
+	"pips": {"name": "OVERCLOCK", "desc": "pips recharge 25% faster this run", "cost": 2000},
+	"rounds": {"name": "SPARE ROUND", "desc": "+1 sniper round this run", "cost": 2000},
+}
+signal upgrades_changed
+var boosts: Dictionary = {}   # key → true, this run only
+
 var score := 0
 var mult := 1
 var meter := 0.0
@@ -49,6 +66,68 @@ func record(key: String, s: int) -> bool:
 	_save.set_value("best", key, s)
 	_save.save(SAVE_PATH)
 	return true
+
+
+func bank() -> int:
+	return int(_save.get_value("garage", "bank", 0))
+
+
+func add_bank(n: int) -> void:
+	if n <= 0:
+		return
+	_save.set_value("garage", "bank", bank() + n)
+	_save.save(SAVE_PATH)
+	upgrades_changed.emit()
+
+
+func level(key: String) -> int:
+	return int(_save.get_value("garage", key, 0))
+
+
+func max_level(key: String) -> int:
+	return (UPGRADES[key]["costs"] as Array).size()
+
+
+## Cost of the next tier, or -1 when maxed.
+func upgrade_cost(key: String) -> int:
+	var l := level(key)
+	var costs: Array = UPGRADES[key]["costs"]
+	return int(costs[l]) if l < costs.size() else -1
+
+
+func buy_upgrade(key: String) -> bool:
+	var cost := upgrade_cost(key)
+	if cost < 0 or bank() < cost:
+		return false
+	_save.set_value("garage", "bank", bank() - cost)
+	_save.set_value("garage", key, level(key) + 1)
+	_save.save(SAVE_PATH)
+	upgrades_changed.emit()
+	return true
+
+
+## Mid-run: pay with live score (BEST is what you keep).
+func buy_boost(key: String) -> bool:
+	var cost := int(BOOSTS[key]["cost"])
+	if boosts.has(key) or score < cost:
+		return false
+	score -= cost
+	boosts[key] = true
+	score_changed.emit(score, mult)
+	upgrades_changed.emit()
+	return true
+
+
+func blast_mult() -> float:
+	return 1.0 + 0.1 * level("radius") + (0.15 if boosts.has("radius") else 0.0)
+
+
+func pip_recharge_mult() -> float:
+	return (1.0 - 0.15 * level("pips")) * (0.75 if boosts.has("pips") else 1.0)
+
+
+func extra_rounds() -> int:
+	return level("rounds") + (1 if boosts.has("rounds") else 0)
 
 
 ## Today's date (UTC) as the daily key, and a seed everyone shares for it.
@@ -134,5 +213,6 @@ func reset() -> void:
 	tokens = START_TOKENS
 	_chain_t = 0.0
 	_debris.clear()
+	boosts.clear()
 	score_changed.emit(score, mult)
 	meter_changed.emit(meter, tokens)
