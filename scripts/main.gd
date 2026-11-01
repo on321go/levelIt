@@ -4,13 +4,13 @@ extends Node3D
 ## pan, pinch (or wheel) to zoom. Everything is built in code; main.tscn is
 ## just this script on a Node3D.
 
-enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON, HOWITZER, GUN_RUN, THERMITE }
+enum Weapon { HELLFIRE, TOMAHAWK, DRONE, RECON, ROVER, GUN_RUN, THERMITE }
 
 const DRONE_PIPS := 3
 const DRONE_RECHARGE := 4.0
-const HOWITZER_SHELLS := 3
-const HOWITZER_SPREAD := 3.5     # scatter radius of the salvo (m) when HOWITZER_WALK is 0
-const HOWITZER_WALK := 3.5       # m between shells, walking up the screen (0 = random cluster)
+const ROVER_R := 5.0             # ground drone blast: between Hellfire and Tomahawk
+const ROVER_POWER := 1.4
+var roads: RoadNet = null
 const GUNRUN_MIN := 6.0          # shortest strip that fires (m)
 const GUNRUN_MAX := 30.0         # longer drags are cut here
 const GUNRUN_R := 1.5            # cannon hit radius (strip ≈ 3 m wide)
@@ -237,9 +237,18 @@ func _smoke_test() -> void:
 	await get_tree().create_timer(2.5).timeout
 	print("[smoke] guided dart: held ", held, " at y ", hy, " then dived ", gd_hit[0])
 	Game.add_tokens(6)
-	_howitzer(tgt + Vector3(12, 0, 0), null)
-	await get_tree().create_timer(3.0).timeout
-	print("[smoke] after howitzer: score ", Game.score - t0, " down ", buildings_down)
+	_rover(tgt + Vector3(10, 0, 0))
+	var rv := get_tree().get_nodes_in_group("rovers")
+	var rover: Rover = rv[0] as Rover if not rv.is_empty() else null
+	var rover_end := ["none"]
+	if rover:
+		rover.detonated.connect(func(_p: Vector3) -> void: rover_end[0] = "detonated")
+		rover.destroyed.connect(func(_p: Vector3) -> void: rover_end[0] = "destroyed")
+	var waited := 0.0
+	while rover_end[0] == "none" and waited < 15.0:
+		await get_tree().create_timer(0.5).timeout
+		waited += 0.5
+	print("[smoke] rover: ", rover_end[0], " after ", waited, "s, launched ", rover != null, " score ", Game.score - t0, " down ", buildings_down)
 	var g := GunRun.launch(self, tgt + Vector3(-14, 0, 10), tgt + Vector3(14, 0, 10))
 	g.strafe.connect(_strafe_hit)
 	g.downed.connect(_on_gunrun_downed)
@@ -431,6 +440,7 @@ func _regenerate(new_seed: int) -> void:
 		if bar is Barrel or bar is Vehicle:
 			bar.detonated.connect(_on_barrel)
 	hvts = stats["hvts"]
+	roads = stats["roads"]
 	hvt = hvts[0] if not hvts.is_empty() else null
 	hvt_killed = 0
 	hvt_escaped = 0
@@ -796,13 +806,13 @@ func _fire_at(screen: Vector2) -> void:
 			cooldown_total = 0.7 if Game.rampage() else 1.6
 			cooldown = cooldown_total
 			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0 * Game.blast_mult(), 1.9, 0.5)
-		Weapon.HOWITZER:
-			if not Game.spend_tokens(Game.HOWITZER_COST):
-				hud.toast("NEED %d TOKENS" % Game.HOWITZER_COST, Color("E8473A"))
+		Weapon.ROVER:
+			if not Game.spend_tokens(Game.ROVER_COST):
+				hud.toast("NEED %d TOKENS" % Game.ROVER_COST, Color("E8473A"))
 				return
-			cooldown_total = 1.4
+			cooldown_total = 2.0
 			cooldown = cooldown_total
-			_howitzer(p, gun)
+			_rover(p)
 
 
 ## Spend a pip and launch whichever drone is selected. Returns null if no pip.
@@ -1036,36 +1046,24 @@ func _on_thermite_drip(pos: Vector3, hit: Object) -> void:
 		ExplosionFX.spawn(self, pos, 0.45)
 
 
-## Area weapon: three Hellfire-class shells walk across a ~7 m patch, half a
-## second apart, under one shared ring. Weak against one hardened building,
-## strong against anything spread out (squads in cover, convoys, pipelines).
-func _howitzer(p: Vector3, gun: Gunship) -> void:
-	var ring := _ring_marker(p, HOWITZER_SPREAD + 1.0)
-	var base_ang := randf() * TAU
-	# Walking barrage: each shell lands HOWITZER_WALK m beyond the last, away
-	# from the camera (up the screen), starting just short of the tap.
-	var fwd := -cam.global_transform.basis.z
-	fwd.y = 0.0
-	fwd = fwd.normalized()
-	for i in HOWITZER_SHELLS:
-		var flight := 0.7 + 0.5 * i
-		var scatter := Vector3.ZERO
-		if HOWITZER_WALK > 0.0:
-			scatter = fwd * HOWITZER_WALK * (i - 0.5 * (HOWITZER_SHELLS - 1)) \
-					+ Vector3(randf_range(-0.8, 0.8), 0, randf_range(-0.8, 0.8))
-		elif i > 0:
-			var a := base_ang + TAU * i / HOWITZER_SHELLS + randf_range(-0.5, 0.5)
-			scatter = Vector3(cos(a), 0, sin(a)) * randf_range(HOWITZER_SPREAD * 0.5, HOWITZER_SPREAD)
-		else:
-			scatter = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
-		var tgt := (gun.predict(flight) + scatter * 0.3) if gun else p + scatter
-		# Scaled timers: the salvo stretches with bullet-time like the tweens do.
-		get_tree().create_timer(0.5 * i + 0.01).timeout.connect(func() -> void:
-			if world == null:
-				return
-			Sfx.play("whoosh", -6.0, 0.2)
-			_missile(tgt, flight - 0.5 * i, 3.2 * Game.blast_mult(), 0.9, 0.3, false))
-	get_tree().create_timer(0.7 + 0.5 * (HOWITZER_SHELLS - 1) + 0.2).timeout.connect(ring.queue_free)
+## Ground drone: enters on the road nearest the camera-bottom edge, drives the
+## grid to the road point nearest the tap, then straight across to it.
+func _rover(p: Vector3) -> void:
+	var entry := _edge_point_toward(p)
+	var start: Vector3 = roads.snap(entry)["pos"] if roads else entry
+	var near_tap: Vector3 = roads.snap(p)["pos"] if roads else p
+	var wps: Array[Vector3] = roads.route(start, near_tap) if roads else []
+	var r := Rover.launch(self, start, wps, p)
+	var ring := _ring_marker(p, ROVER_R * 0.5)
+	r.detonated.connect(func(at: Vector3) -> void:
+		ring.queue_free()
+		hud.toast("ROVER", Color("E8742F"))
+		explode(at, ROVER_R * Game.blast_mult(), ROVER_POWER))
+	r.destroyed.connect(func(at: Vector3) -> void:
+		ring.queue_free()
+		hud.toast("ROVER LOST", Color("E8A33A"))
+		explode(at, 2.5, 0.8))
+	Sfx.play("whoosh", -10.0, 0.2)
 
 
 func _ring_marker(at: Vector3, radius: float) -> MeshInstance3D:

@@ -16,7 +16,7 @@ const MAX_TOKENS := 6
 const START_TOKENS := 1
 const HELLFIRE_COST := 1
 const TOMAHAWK_COST := 4
-const HOWITZER_COST := 2
+const ROVER_COST := 2
 const GUNRUN_COST := 3
 const DEBRIS_CAP := 170
 

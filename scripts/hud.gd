@@ -236,7 +236,7 @@ func _ready() -> void:
 	_btn_hellfire = _button("HELLFIRE ◆1", Color("3F72E0"))
 	_btn_hellfire.pressed.connect(_on_hellfire)
 	ord.add_child(_btn_hellfire)
-	_btn_howitzer = _button("HOWITZER ◆2", Color("6A5ACD"))
+	_btn_howitzer = _button("ROVER ◆2", Color("6A5ACD"))
 	_btn_howitzer.pressed.connect(func() -> void: weapon_selected.emit(4))
 	ord.add_child(_btn_howitzer)
 	_btn_gunrun = _button("GUN RUN ◆3", Color("B8742F"))
@@ -424,7 +424,7 @@ func _on_meter(v: float, tokens: int) -> void:
 	_tokens.text = s.strip_edges()
 	_btn_hellfire.modulate.a = 1.0 if tokens >= Game.HELLFIRE_COST else 0.45
 	_btn_tomahawk.modulate.a = 1.0 if (tokens >= Game.TOMAHAWK_COST or Game.rampage()) else 0.45
-	_btn_howitzer.modulate.a = 1.0 if tokens >= Game.HOWITZER_COST else 0.45
+	_btn_howitzer.modulate.a = 1.0 if tokens >= Game.ROVER_COST else 0.45
 	_btn_gunrun.modulate.a = 1.0 if tokens >= Game.GUNRUN_COST else 0.45
 	_btn_scope.modulate.a = 1.0 if tokens >= 1 else 0.45
 
