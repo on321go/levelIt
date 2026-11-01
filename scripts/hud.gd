@@ -11,6 +11,7 @@ signal scope_requested
 signal daily_requested
 signal upgrade_requested(key: String)
 signal boost_requested(key: String)
+signal pause_requested(on: bool)
 
 var _score: Label
 var _mult: Label
@@ -46,6 +47,9 @@ var _shop_title: Label
 var _shop_info: Label
 var _shop_rows: VBoxContainer
 var _shop_kind := ""   # "garage" or "boost"
+var _pause: PanelContainer
+var _btn_pause: Button
+var _setting_btns: Dictionary = {}
 var _line: Line2D
 var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
@@ -56,6 +60,7 @@ const BTN_W := 260.0
 
 func _ready() -> void:
 	add_to_group("hud")
+	process_mode = Node.PROCESS_MODE_ALWAYS   # the pause panel must work while paused
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -86,6 +91,9 @@ func _ready() -> void:
 	_chain_bar = _bar(Vector2(150, 12), Color("E8A33A"))
 	_chain_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_chain_bar)
+	_btn_pause = _flat_button(tl, "❚❚  PAUSE", Color(1, 1, 1, 0.7))
+	_btn_pause.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_btn_pause.pressed.connect(func() -> void: pause_requested.emit(true))
 
 	var tr := VBoxContainer.new()
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -238,6 +246,7 @@ func _ready() -> void:
 	_build_scope(root)
 	_build_result(root)
 	_build_shop(root)
+	_build_pause(root)
 	Game.upgrades_changed.connect(func() -> void:
 		if _shop.visible:
 			_fill_shop())
@@ -532,6 +541,7 @@ func _build_scope(root: Control) -> void:
 
 func show_scope(on: bool) -> void:
 	_scope.visible = on
+	_btn_pause.visible = not on
 	if on:
 		_cross.position = get_viewport().get_visible_rect().size * 0.5
 
@@ -754,3 +764,67 @@ func _fill_shop() -> void:
 			else:
 				boost_requested.emit(k))
 		row.add_child(b)
+
+
+# ---------------------------------------------------------------- pause / settings
+
+func _build_pause(root: Control) -> void:
+	_pause = PanelContainer.new()
+	_pause.visible = false
+	_pause.anchor_left = 0.5
+	_pause.anchor_right = 0.5
+	_pause.anchor_top = 0.5
+	_pause.anchor_bottom = 0.5
+	_pause.offset_left = -340
+	_pause.offset_right = 340
+	_pause.offset_top = -330
+	_pause.offset_bottom = 330
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.94)
+	sb.set_corner_radius_all(24)
+	sb.content_margin_left = 32
+	sb.content_margin_right = 32
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	_pause.add_theme_stylebox_override("panel", sb)
+	root.add_child(_pause)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	_pause.add_child(v)
+	var title := _label(v, "PAUSED", 44, Color.WHITE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for pair: Array in [["sound", "SOUND"], ["music", "MUSIC"], ["haptics", "HAPTICS"]]:
+		var key: String = pair[0]
+		var b := _button("", Color("3F6E91"), 420, 88)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.pressed.connect(func() -> void:
+			Game.set_setting(key, not Game.setting(key))
+			_refresh_settings())
+		v.add_child(b)
+		_setting_btns[key] = [b, String(pair[1])]
+	var resume := _button("RESUME", Color("2FAF8E"), 420, 96)
+	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	resume.pressed.connect(func() -> void: pause_requested.emit(false))
+	v.add_child(resume)
+	var restart := _button("NEW MAP", Color("6E7462"), 420, 76)
+	restart.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	restart.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		new_map_requested.emit())
+	v.add_child(restart)
+	_refresh_settings()
+
+
+func _refresh_settings() -> void:
+	for key: String in _setting_btns.keys():
+		var e: Array = _setting_btns[key]
+		var b: Button = e[0]
+		var on := Game.setting(key)
+		b.text = "%s   %s" % [String(e[1]), "ON" if on else "OFF"]
+		b.modulate.a = 1.0 if on else 0.55
+
+
+func show_pause(on: bool) -> void:
+	_pause.visible = on
+	_btn_pause.visible = not on and not _scope.visible

@@ -114,6 +114,11 @@ func _ready() -> void:
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
 	hud.scope_requested.connect(open_scope)
+	hud.pause_requested.connect(func(on: bool) -> void:
+		if on and (sniper_active or _bullet_time):
+			return   # the scope's own timers run unpaused; don't pause under it
+		get_tree().paused = on
+		hud.show_pause(on))
 	hud.upgrade_requested.connect(func(key: String) -> void:
 		if Game.buy_upgrade(key):
 			Sfx.play("ding", -4.0)
@@ -187,6 +192,14 @@ func _smoke_test() -> void:
 	Game._save.save(Game.SAVE_PATH)
 	hud.show_shop("garage")
 	hud.show_shop("boost")
+	hud.pause_requested.emit(true)
+	var paused := get_tree().paused
+	hud.pause_requested.emit(false)
+	var h0 := Game.setting("haptics")
+	Game.set_setting("haptics", not h0)
+	var flipped := Game.setting("haptics") != h0
+	Game.set_setting("haptics", h0)
+	print("[smoke] pause ", paused, "->", get_tree().paused, " settings flip ", flipped, " music playing ", Sfx._music.playing)
 	time_of_day = 0.02   # midnight
 	await get_tree().create_timer(NightLights.STAGGER + 0.5).timeout
 	var lit_n := 0
@@ -850,6 +863,7 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 		fire_grid.crater(pos, radius)
 	Sfx.play("boom_big" if radius >= 5.0 else "boom", 0.0 if radius >= 5.0 else -3.0, 0.15)
 	shake = maxf(shake, radius * 0.07)
+	Game.haptic(60 if radius >= 5.0 else (30 if radius >= 3.0 else 12))
 
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsShapeQueryParameters3D.new()
@@ -937,6 +951,7 @@ func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
 func _on_building_collapsed() -> void:
 	buildings_down += 1
 	shake = maxf(shake, 0.5)
+	Game.haptic(45)
 	hud.toast("COLLAPSE!")
 	hud.set_wreckage(float(buildings_down) / maxf(float(buildings_total), 1.0))
 
@@ -1043,6 +1058,7 @@ func open_scope() -> void:
 	_sniper_t = 0.0
 	sniper_rounds = SNIPER_ROUNDS + Game.extra_rounds()
 	Engine.time_scale = SNIPER_TIME_SCALE
+	Sfx.duck(true)
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
@@ -1066,6 +1082,7 @@ func _enter_sniper(h: Hvt) -> void:
 	_sniper_t = 0.0
 	sniper_rounds = SNIPER_ROUNDS + Game.extra_rounds()
 	Engine.time_scale = SNIPER_TIME_SCALE
+	Sfx.duck(true)
 	# Scope sits behind-and-above relative to the current isometric view.
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
@@ -1096,6 +1113,7 @@ func _exit_sniper(keep_slowmo := false) -> void:
 		hud.toast("BULLET TIME — BOMB HIM", Color("E8A33A"))
 		return
 	Engine.time_scale = 1.0
+	Sfx.duck(false)
 	_drain_sniper_queue()
 
 
@@ -1104,6 +1122,7 @@ func _end_bullet_time() -> void:
 		return
 	_bullet_time = false
 	Engine.time_scale = 1.0
+	Sfx.duck(false)
 	_drain_sniper_queue()
 
 
@@ -1185,6 +1204,7 @@ func _sniper_shot(screen: Vector2) -> void:
 	_tracer(o, hit_pos)
 	Sfx.play("crack", 0.0, 0.1)
 	shake = maxf(shake, 0.25)
+	Game.haptic(20)
 	if gunship:
 		gunship.destroy(o, 1.2)
 		hud.toast("GUNSHIP DOWN", Color("E8742F"))
@@ -1212,6 +1232,7 @@ func _sniper_shot(screen: Vector2) -> void:
 		hvt.kill(dir * 14.0 + Vector3.UP * 9.0)
 		Game.add(2000, true, hit_pos + Vector3(0, 1, 0))
 		Sfx.play("sting")
+		Game.haptic(90)
 		hud.toast("TARGET DOWN", Color("E8473A"))
 		_close_sniper_after(1.6)
 	else:

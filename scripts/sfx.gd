@@ -11,6 +11,10 @@ var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _rng := RandomNumberGenerator.new()
+var _music: AudioStreamPlayer = null
+var _ducked := false
+const MUSIC_DB := -14.0
+const MUSIC_DUCK_DB := -26.0
 
 
 func _ready() -> void:
@@ -33,12 +37,24 @@ func _ready() -> void:
 		p.bus = "Master"
 		add_child(p)
 		_players.append(p)
+	# Music: an 8 s procedural bed (pad + pulse + sparse arpeggio) looped;
+	# keeps playing through pause, ducks under the scope. Toggled by Settings.
+	_music = AudioStreamPlayer.new()
+	_music.bus = "Master"
+	var t0 := Time.get_ticks_msec()
+	_music.stream = _make(_music_loop(), true)
+	if OS.has_environment("BIU_SMOKE"):
+		print("[smoke] music synth ms: ", Time.get_ticks_msec() - t0)
+	_music.volume_db = MUSIC_DB
+	_music.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_music)
+	call_deferred("_music_apply")
 
 
 ## Fire-and-forget. pitch_jitter randomises playback speed a little so
 ## repeated hits don't sound like a sample.
 func play(name: String, volume_db := 0.0, pitch_jitter := 0.08) -> void:
-	if not _streams.has(name):
+	if not _streams.has(name) or not Game.setting("sound"):
 		return
 	var p := _players[_next]
 	_next = (_next + 1) % VOICES
@@ -52,14 +68,84 @@ func play(name: String, volume_db := 0.0, pitch_jitter := 0.08) -> void:
 func attach_loop(owner: Node, name: String, volume_db := -8.0, pitch := 1.0) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.stream = _streams.get(name)
-	p.volume_db = volume_db
+	p.volume_db = volume_db if Game.setting("sound") else -80.0
 	p.pitch_scale = pitch
 	owner.add_child(p)
 	p.play()
 	return p
 
 
+## Re-read the music setting (Settings panel calls this via Game.settings_changed).
+func _music_apply() -> void:
+	if _music == null:
+		return
+	if Game.setting("music"):
+		if not _music.playing:
+			_music.play()
+	else:
+		_music.stop()
+	if not Game.settings_changed.is_connected(_music_apply):
+		Game.settings_changed.connect(_music_apply)
+
+
+## Scope / bullet-time: pull the bed back so the sting and crack carry.
+func duck(on: bool) -> void:
+	if _music == null or on == _ducked:
+		return
+	_ducked = on
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_property(_music, "volume_db", MUSIC_DUCK_DB if on else MUSIC_DB, 0.4)
+
+
 # ---------------------------------------------------------------- synthesis
+
+## 8 s at 120 bpm: a two-chord minor pad (Am → Fmaj7 feel), a soft kick on
+## the beat, a filtered tick off it, and a sparse pentatonic arpeggio chosen
+## by a fixed seed so the loop is the same every launch.
+func _music_loop() -> PackedFloat32Array:
+	var dur := 8.0
+	var b := _buf(dur)
+	var n := b.size()
+	var beat := 0.5
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	# Arpeggio events: (time, freq, length)
+	var pent: Array[float] = [440.0, 523.25, 587.33, 659.25, 783.99, 880.0]
+	var notes: Array[Array] = []
+	for k in 32:
+		if rng.randf() < 0.42:
+			notes.append([k * beat * 0.5, pent[rng.randi_range(0, pent.size() - 1)], 0.35 + rng.randf() * 0.4])
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var bar := int(t / (beat * 4.0))
+		var root := 110.0 if bar % 2 == 0 else 87.31
+		var third := root * (1.1892 if bar % 2 == 0 else 1.2599)   # minor / major third
+		var fifth := root * 1.4983
+		var lfo := 0.6 + 0.4 * sin(TAU * 0.11 * t)
+		var pad := (sin(TAU * root * t) + 0.7 * sin(TAU * third * t) + 0.6 * sin(TAU * fifth * t) \
+				+ 0.5 * sin(TAU * root * 0.5 * t)) * 0.11 * lfo
+		# Bar boundaries: short crossfade so the chord change doesn't click.
+		var bt := fmod(t, beat * 4.0)
+		var xf := minf(bt / 0.03, 1.0) * minf((beat * 4.0 - bt) / 0.03, 1.0)
+		pad *= xf
+		var tb := fmod(t, beat)
+		var kick := sin(TAU * (48.0 + 60.0 * exp(-tb * 30.0)) * tb) * exp(-tb * 9.0) * 0.5
+		var off := fmod(t + beat * 0.5, beat)
+		lp += (rng.randf_range(-1.0, 1.0) - lp) * 0.35
+		var tick := lp * exp(-off * 60.0) * 0.25
+		var arp := 0.0
+		for nt in notes:
+			var st: float = nt[0]
+			if t >= st and t < st + float(nt[2]):
+				var a := t - st
+				arp += sin(TAU * float(nt[1]) * a) * exp(-a * 5.0) * 0.14
+		# Loop seam: fade the arpeggio tails out at the end.
+		var tail := minf((dur - t) / 0.05, 1.0)
+		b[i] = pad + kick + tick + arp * tail
+	return b
+
 
 func _make(samples: PackedFloat32Array, loop := false) -> AudioStreamWAV:
 	var s := AudioStreamWAV.new()

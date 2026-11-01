@@ -68,6 +68,25 @@ func record(key: String, s: int) -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- settings
+signal settings_changed
+
+func setting(key: String, default := true) -> bool:
+	return bool(_save.get_value("settings", key, default))
+
+
+func set_setting(key: String, on: bool) -> void:
+	_save.set_value("settings", key, on)
+	_save.save(SAVE_PATH)
+	settings_changed.emit()
+
+
+## Haptic tap for the big moments; a no-op on desktop and when turned off.
+func haptic(ms: int) -> void:
+	if setting("haptics"):
+		Input.vibrate_handheld(ms)
+
+
 func bank() -> int:
 	return int(_save.get_value("garage", "bank", 0))
 
