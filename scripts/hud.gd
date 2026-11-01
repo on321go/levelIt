@@ -12,6 +12,8 @@ signal daily_requested
 signal upgrade_requested(key: String)
 signal boost_requested(key: String)
 signal pause_requested(on: bool)
+signal play_requested
+signal title_requested
 
 var _score: Label
 var _mult: Label
@@ -50,6 +52,10 @@ var _shop_kind := ""   # "garage" or "boost"
 var _pause: PanelContainer
 var _btn_pause: Button
 var _setting_btns: Dictionary = {}
+var _title: Control
+var _title_sub: Label
+var _title_bank: Label
+var _game_ui: Array[Control] = []
 var _line: Line2D
 var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
@@ -80,6 +86,7 @@ func _ready() -> void:
 	var mb := _mb
 
 	var tl := VBoxContainer.new()
+	_game_ui.append(tl)
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tl.position = Vector2(margin, top)
 	root.add_child(tl)
@@ -106,8 +113,10 @@ func _ready() -> void:
 	_btn_pause.offset_bottom = top + MENU_BTN
 	_btn_pause.pressed.connect(func() -> void: pause_requested.emit(true))
 	root.add_child(_btn_pause)
+	_game_ui.append(_btn_pause)
 
 	var tr := VBoxContainer.new()
+	_game_ui.append(tr)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
@@ -140,6 +149,7 @@ func _ready() -> void:
 	# Weapon bar: ordnance (paid) over support (pips), four across.
 	var bar_h := BTN_H * 2.0 + 12.0 + 12.0 + 6.0 + 30.0 + 6.0   # two rows + cool bar + pip strip
 	var bottom := VBoxContainer.new()
+	_game_ui.append(bottom)
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.anchor_top = 1.0
 	bottom.anchor_bottom = 1.0
@@ -218,6 +228,7 @@ func _ready() -> void:
 
 	_build_scope(root)
 	_build_result(root)
+	_build_title(root)
 	_build_shop(root)
 	_build_pause(root)
 	Game.upgrades_changed.connect(func() -> void:
@@ -225,6 +236,7 @@ func _ready() -> void:
 			_fill_shop())
 
 	var tokrow := VBoxContainer.new()
+	_game_ui.append(tokrow)
 	tokrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tokrow.anchor_left = 0.0
 	tokrow.anchor_right = 1.0
@@ -814,6 +826,12 @@ func _build_pause(root: Control) -> void:
 		tier_cycle_requested.emit())
 	row2.add_child(tierb)
 	_setting_btns["_tier"] = [tierb, "TIER"]
+	var mainmenu := _button("MAIN MENU", Color("6E7462"), 560, 76)
+	mainmenu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	mainmenu.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		title_requested.emit())
+	v.add_child(mainmenu)
 
 	var sep := _label(v, "SETTINGS", 24, Color(1, 1, 1, 0.55))
 	sep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -853,4 +871,82 @@ func _refresh_settings() -> void:
 
 func show_pause(on: bool) -> void:
 	_pause.visible = on
+	_btn_pause.visible = not on and not _scope.visible
+
+
+# ---------------------------------------------------------------- title
+
+func _build_title(root: Control) -> void:
+	_title = Control.new()
+	_title.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title.mouse_filter = Control.MOUSE_FILTER_STOP   # swallow taps: no weapons from the title
+	_title.visible = false
+	root.add_child(_title)
+	var dim := ColorRect.new()
+	dim.color = Color(0.08, 0.08, 0.1, 0.38)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title.add_child(dim)
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_CENTER)
+	v.anchor_left = 0.5
+	v.anchor_right = 0.5
+	v.anchor_top = 0.5
+	v.anchor_bottom = 0.5
+	v.offset_left = -420
+	v.offset_right = 420
+	v.offset_top = -520
+	v.offset_bottom = 520
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 22)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title.add_child(v)
+	var t1 := _label(v, "BLOW", 190, Color("F2EEE4"))
+	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t1.add_theme_color_override("font_outline_color", Color("3A3633"))
+	t1.add_theme_constant_override("outline_size", 22)
+	var t2 := _label(v, "IT UP", 190, Color("FF8A2A"))
+	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t2.add_theme_color_override("font_outline_color", Color("3A3633"))
+	t2.add_theme_constant_override("outline_size", 22)
+	var tag := _label(v, "OPERATION: MEADOWFALL", 28, Color(1, 1, 1, 0.8))
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 30)
+	v.add_child(gap)
+	_title_sub = _label(v, "", 26, Color(1, 1, 1, 0.75))
+	_title_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var play := _button("PLAY", Color("2FAF8E"), 560, 120)
+	play.add_theme_font_size_override("font_size", 44)
+	play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	play.pressed.connect(func() -> void: play_requested.emit())
+	v.add_child(play)
+	var daily := _button("DAILY MAP  ☀", Color("8A7A2E"), 560, 96)
+	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	daily.pressed.connect(func() -> void:
+		if not _daily_on:
+			daily_requested.emit()
+		play_requested.emit())
+	v.add_child(daily)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
+	var garage := _button("GARAGE", Color("3F8FA8"), 272, 96)
+	garage.pressed.connect(func() -> void: show_shop("garage"))
+	row.add_child(garage)
+	var settings := _button("SETTINGS", Color("6E7462"), 272, 96)
+	settings.pressed.connect(func() -> void: pause_requested.emit(true))
+	row.add_child(settings)
+	_title_bank = _label(v, "", 24, Color("9FD0E0"))
+	_title_bank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func show_title(on: bool) -> void:
+	_title.visible = on
+	for c in _game_ui:
+		c.visible = not on
+	if on:
+		_title_sub.text = "%s   ·   BEST %s" % [_seed.text.to_upper(), _fmt(Game.best_for_label)] if Game.best_for_label > 0 else _seed.text.to_upper()
+		_title_bank.text = "BANK  %s" % _fmt(Game.bank())
 	_btn_pause.visible = not on and not _scope.visible

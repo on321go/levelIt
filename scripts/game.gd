@@ -36,6 +36,7 @@ const BOOSTS: Dictionary = {
 }
 signal upgrades_changed
 var boosts: Dictionary = {}   # key → true, this run only
+var best_for_label := 0        # Main keeps this at the current key's best (title screen reads it)
 
 var score := 0
 var mult := 1

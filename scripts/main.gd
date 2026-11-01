@@ -95,6 +95,8 @@ const AIM_LIFT := 150.0          # reticle sits this far above the finger so the
 var _aiming := false
 var _press_pos := Vector2.ZERO
 var _lining := false            # gun run: a strafe line is being dragged
+var title_mode := true          # title screen up: input blocked by the HUD, camera drifts
+var _drift_t := 0.0
 var _moved := false
 var _pinch_d := 0.0
 
@@ -136,8 +138,19 @@ func _ready() -> void:
 	hud.tier_cycle_requested.connect(func() -> void:
 		tier = (tier + 1) % Mission.count()
 		_regenerate(randi()))
+	hud.play_requested.connect(func() -> void:
+		title_mode = false
+		hud.show_title(false))
+	hud.title_requested.connect(func() -> void:
+		title_mode = true
+		if sniper_active:
+			_exit_sniper()
+		_end_bullet_time()
+		hud.hide_result()
+		hud.show_title(true))
 	hud.set_weapon(weapon)
 	_regenerate(randi())
+	hud.show_title(true)
 	if OS.has_environment("BIU_SMOKE"):
 		_smoke_test()
 
@@ -145,6 +158,8 @@ func _ready() -> void:
 ## Headless smoke test (BIU_SMOKE=1 ./tools/godot --headless --path .): fires
 ## each scripted weapon at a real building and prints the fallout, then quits.
 func _smoke_test() -> void:
+	title_mode = false
+	hud.show_title(false)
 	var tgt := Vector3.ZERO
 	for n in get_tree().get_nodes_in_group("buildings"):
 		if n is Building and (n as Building).chunks.size() > 10:
@@ -334,7 +349,10 @@ func _regenerate(new_seed: int) -> void:
 		_exit_sniper()
 	_end_bullet_time()
 	hud.set_seed(seed_value, String(m["name"]), tier + 1, Game.daily_date() if daily else "")
-	hud.set_best(Game.best(_score_key()))
+	Game.best_for_label = Game.best(_score_key())
+	hud.set_best(Game.best_for_label)
+	if title_mode:
+		hud.show_title(true)   # refresh the subtitle for the new map / daily
 	hud.set_wreckage(0.0)
 	cam_rig.position = Vector3.ZERO
 	cam_size = 90.0
@@ -359,6 +377,12 @@ func _process(dt: float) -> void:
 			drone_pips += 1
 		hud.set_drone_pips(drone_pips, _pip_t / recharge)
 	shake = maxf(shake - dt * 1.6, 0.0)
+	if title_mode:
+		# Slow drift over the map as the title backdrop.
+		_drift_t += dt
+		var lim := WORLD * 0.25
+		cam_rig.position = Vector3(sin(_drift_t * 0.09) * lim, 0.0, cos(_drift_t * 0.07) * lim)
+		cam_size = 70.0
 	cam.size = lerpf(cam.size, cam_size, minf(dt * 10.0, 1.0))
 	cam.position = Vector3(0, 0, CAM_DIST) + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake
 	time_of_day = fmod(time_of_day + dt / DAY_LENGTH, 1.0)
