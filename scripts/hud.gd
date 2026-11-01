@@ -106,11 +106,13 @@ func _ready() -> void:
 	_mb = margin + safe_bottom
 	var mb := _mb
 
+	# Readability over a bright map: the info clusters sit on translucent cards.
+	var tlp := _card(root)
+	tlp.position = Vector2(margin, top)
+	_game_ui.append(tlp)
 	var tl := VBoxContainer.new()
-	_game_ui.append(tl)
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tl.position = Vector2(margin, top)
-	root.add_child(tl)
+	tlp.add_child(tl)
 	_score = _label(tl, "0", 52, Color.WHITE)
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -136,17 +138,19 @@ func _ready() -> void:
 	root.add_child(_btn_pause)
 	_game_ui.append(_btn_pause)
 
+	var trp := _card(root)
+	trp.anchor_left = 1.0
+	trp.anchor_right = 1.0
+	trp.offset_left = -margin
+	trp.offset_right = -margin
+	trp.offset_top = top + MENU_BTN + 10.0
+	trp.offset_bottom = top + MENU_BTN + 10.0
+	trp.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # grows leftward to fit, never past the edge
+	trp.grow_vertical = Control.GROW_DIRECTION_END
+	_game_ui.append(trp)
 	var tr := VBoxContainer.new()
-	_game_ui.append(tr)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr.anchor_left = 1.0
-	tr.anchor_right = 1.0
-	tr.offset_left = -640
-	tr.offset_right = -margin
-	tr.offset_top = top + MENU_BTN + 10.0
-	tr.offset_bottom = top + 300
-	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # never spill past the right edge
-	root.add_child(tr)
+	trp.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hvts = _label(tr, "", 26, Color("E8473A"))
@@ -184,7 +188,6 @@ func _ready() -> void:
 	hsb.content_margin_bottom = 12
 	_hint.add_theme_stylebox_override("normal", hsb)
 	_hint.visible = false
-	_game_ui.append(_hint)
 	_rampage = _label(root, "", 40, Color("E8473A"))
 	_rampage.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_rampage.anchor_left = 0.0
@@ -716,6 +719,22 @@ func set_continue(text: String) -> void:
 	_btn_continue.visible = text != "" and not _result.visible and not _title.visible
 
 
+## Translucent rounded backing for HUD text clusters.
+func _card(parent: Node) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.55)
+	sb.set_corner_radius_all(14)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	pc.add_theme_stylebox_override("panel", sb)
+	parent.add_child(pc)
+	return pc
+
+
 func _flat_button(parent: Node, text: String, color: Color) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -779,6 +798,7 @@ func close_shop() -> void:
 func show_shop(kind: String) -> void:
 	_shop_kind = kind
 	_fill_shop()
+	_shop.move_to_front()   # above whichever panel opened it (menu, title, result)
 	_shop.visible = true
 
 
@@ -964,6 +984,8 @@ func _refresh_settings() -> void:
 
 
 func show_pause(on: bool) -> void:
+	if on:
+		_pause.move_to_front()
 	_pause.visible = on
 	_btn_pause.visible = not on and not _title.visible
 
@@ -1050,6 +1072,8 @@ func show_title(on: bool) -> void:
 	_title.visible = on
 	for c in _game_ui:
 		c.visible = not on
+	if on:
+		set_hint("")
 	_btn_continue.visible = not on and _continue_text != "" and not _result.visible
 	if on:
 		_title_sub.text = "%s   ·   BEST %s" % [_seed.text.to_upper(), _fmt(Game.best_for_label)] if Game.best_for_label > 0 else _seed.text.to_upper()
@@ -1108,6 +1132,8 @@ func _build_howto(root: Control) -> void:
 
 
 func show_howto(on: bool) -> void:
+	if on:
+		_howto.move_to_front()
 	_howto.visible = on
 	howto_requested.emit(on)
 	if not on:
@@ -1185,6 +1211,7 @@ func show_boards(key := "") -> void:
 	if key != "":
 		_boards_key = key
 	_fill_boards()
+	_boards.move_to_front()
 	_boards.visible = true
 
 
@@ -1285,6 +1312,7 @@ func show_entry(info: String) -> void:
 		_entry_idx[i] = maxi(idx, 0)
 		_entry_letters[i].text = LETTERS[_entry_idx[i]]
 	_entry_info.text = info
+	_entry.move_to_front()
 	_entry.visible = true
 
 
