@@ -125,6 +125,7 @@ func _ready() -> void:
 			_lining = false
 			hud.clear_strike_line()
 		hud.show_pause(on))
+	hud.name_entered.connect(_on_name_entered)
 	hud.howto_requested.connect(func(on: bool) -> void:
 		get_tree().paused = on)
 	hud.play_requested.connect(func() -> void:
@@ -238,7 +239,29 @@ func _smoke_test() -> void:
 	hud.hide_result()
 	print("[smoke] mission end: panel ", panel, " continue '", hud._btn_continue.text, "' visible ", hud._btn_continue.visible,
 			" banked ", Game.bank() - bank0, " (score ", Game.score, ")")
+	var entry := hud._entry.visible
+	hud._entry.visible = false
+	hud.name_entered.emit("JOE")
+	var mine := 0
+	for k: String in [_score_key(), "all"]:
+		for e: Dictionary in Game.board(k):
+			if int(e["id"]) == Game.run_id:
+				mine += 1
+	Game.score += 777
+	_settle_run()
+	var raised := false
+	for e: Dictionary in Game.board("all"):
+		if int(e["id"]) == Game.run_id and int(e["score"]) == Game.score:
+			raised = true
+	print("[smoke] boards: entry shown ", entry, " entries ", mine, " raised on settle ", raised, " all size ", Game.board("all").size())
+	hud.show_boards("all")
+	hud._boards.visible = false
+	for k: String in [_score_key(), "all"]:   # dev save: drop this run's entries
+		var b := Game.board(k)
+		b = b.filter(func(e: Dictionary) -> bool: return int(e["id"]) != Game.run_id)
+		Game._save.set_value("boards", k, b)
 	Game._save.set_value("garage", "bank", bank0)   # dev save: undo the bank
+	Game._save.save(Game.SAVE_PATH)
 	hud.pause_requested.emit(true)
 	var paused := get_tree().paused
 	hud.pause_requested.emit(false)
@@ -617,6 +640,43 @@ func _settle_run() -> void:
 	var key := _score_key()
 	if Game.record(key, Game.score):
 		hud.set_best(Game.best(key))
+	Game.update_run(key, Game.score)
+
+
+## Arcade name entry when the run makes a board (its tier/daily, or all-time).
+func _maybe_enter_name() -> void:
+	var key := _score_key()
+	if Game.has_entry(key) or Game.has_entry("all"):
+		return
+	if not (Game.qualifies(key, Game.score) or Game.qualifies("all", Game.score)):
+		return
+	var where := ("DAILY " + Game.daily_date().substr(5)) if daily else String(Mission.tier(tier)["name"])
+	hud.show_entry("%s   ·   %s" % [where, _fmt_score(Game.score)])
+
+
+func _fmt_score(n: int) -> String:
+	var t := str(n)
+	var out := ""
+	while t.length() > 3:
+		out = "," + t.substr(t.length() - 3) + out
+		t = t.substr(0, t.length() - 3)
+	return t + out
+
+
+func _on_name_entered(name: String) -> void:
+	var key := _score_key()
+	var r := Game.submit(key, name, Game.score, hvt_killed, hvts.size(),
+		("DAILY" if daily else String(Mission.tier(tier)["name"])))
+	var rank := int(r["rank"])
+	var all := int(r["all"])
+	if rank > 0 or all > 0:
+		var msg := ""
+		if rank > 0:
+			msg = "#%d %s" % [rank, ("TODAY" if daily else String(Mission.tier(tier)["name"]))]
+		if all > 0:
+			msg += ("   ·   " if msg != "" else "") + "#%d ALL-TIME" % all
+		hud.toast(msg, Color("E8C246"))
+		Sfx.play("ding", -2.0)
 
 
 func _score_key() -> String:
@@ -1040,10 +1100,11 @@ func _on_building_collapsed() -> void:
 		# Nothing left to wreck: say so and point at the exit.
 		_settle_run()
 		var key := _score_key()
-		get_tree().create_timer(1.6, false, false, true).timeout.connect(
-			hud.show_result.bind(_last_success, Game.score, 1.0, hvt_killed, hvts.size(),
+		get_tree().create_timer(1.6, false, false, true).timeout.connect(func() -> void:
+			hud.show_result(_last_success, Game.score, 1.0, hvt_killed, hvts.size(),
 				"" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""),
-				Game.best(key), false, true))
+				Game.best(key), false, true)
+			_maybe_enter_name())
 
 
 func _on_tile_ignited(pos: Vector3) -> void:
@@ -1101,8 +1162,9 @@ func _check_mission_end() -> void:
 	hud.set_best(best)
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
 	hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
-	get_tree().create_timer(2.2, false, false, true).timeout.connect(
-		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best))
+	get_tree().create_timer(2.2, false, false, true).timeout.connect(func() -> void:
+		hud.show_result(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best)
+		_maybe_enter_name())
 
 
 ## Reticle near a screen edge pans the scope that way, like sweeping a real one.

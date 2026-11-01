@@ -75,6 +75,78 @@ func record(key: String, s: int) -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- leaderboards
+## Arcade boards, local to the device: top BOARD_SIZE per key ("tier:N",
+## "daily:DATE") plus "all" across every run. Entries: name, score, hvt, total,
+## tier (name), date, id (the run that made it, so a scorched-earth stay can
+## raise its own entry).
+const BOARD_SIZE := 10
+var run_id := 0
+
+func board(key: String) -> Array:
+	var raw: Variant = _save.get_value("boards", key, [])
+	return raw if raw is Array else []
+
+
+func qualifies(key: String, s: int) -> bool:
+	if s <= 0:
+		return false
+	var b := board(key)
+	if b.size() < BOARD_SIZE:
+		return true
+	return s > int((b[b.size() - 1] as Dictionary)["score"])
+
+
+func _insert(key: String, e: Dictionary) -> int:
+	var b := board(key)
+	b.append(e)
+	b.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return int(x["score"]) > int(y["score"]))
+	while b.size() > BOARD_SIZE:
+		b.pop_back()
+	_save.set_value("boards", key, b)
+	for i in b.size():
+		if int((b[i] as Dictionary)["id"]) == int(e["id"]):
+			return i + 1
+	return 0
+
+
+## Returns {"rank": rank on `key` (0 = didn't make it), "all": rank all-time}.
+func submit(key: String, name: String, s: int, hvt: int, total: int, tier_name: String) -> Dictionary:
+	var e := {"name": name, "score": s, "hvt": hvt, "total": total, "tier": tier_name,
+		"date": daily_date(), "id": run_id}
+	var r := {"rank": 0, "all": 0}
+	if qualifies(key, s):
+		r["rank"] = _insert(key, e.duplicate())
+	if qualifies("all", s):
+		r["all"] = _insert("all", e.duplicate())
+	_save.set_value("settings", "last_name", name)
+	_save.save(SAVE_PATH)
+	return r
+
+
+## The current run kept scoring after it was submitted: raise its entries.
+func update_run(key: String, s: int) -> void:
+	var changed := false
+	for k: String in [key, "all"]:
+		var b := board(k)
+		for e: Dictionary in b:
+			if int(e["id"]) == run_id and s > int(e["score"]):
+				e["score"] = s
+				changed = true
+		if changed:
+			b.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return int(x["score"]) > int(y["score"]))
+			_save.set_value("boards", k, b)
+	if changed:
+		_save.save(SAVE_PATH)
+
+
+func has_entry(key: String) -> bool:
+	for e: Dictionary in board(key):
+		if int(e["id"]) == run_id:
+			return true
+	return false
+
+
 # ---------------------------------------------------------------- settings
 signal settings_changed
 
@@ -254,5 +326,6 @@ func reset() -> void:
 	_debris.clear()
 	boosts.clear()
 	rampage_t = 0.0
+	run_id = randi()
 	score_changed.emit(score, mult)
 	meter_changed.emit(meter, tokens)

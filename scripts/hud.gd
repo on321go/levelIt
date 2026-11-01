@@ -15,6 +15,8 @@ signal pause_requested(on: bool)
 signal play_requested
 signal title_requested
 signal howto_requested(on: bool)
+signal name_entered(name: String)
+signal boards_requested
 
 var _score: Label
 var _mult: Label
@@ -60,6 +62,15 @@ var _game_ui: Array[Control] = []
 var _howto: PanelContainer
 var _rampage: Label
 var _btn_continue: Button
+var _entry: PanelContainer
+var _entry_letters: Array[Label] = []
+var _entry_idx: Array[int] = [0, 0, 0]
+var _entry_info: Label
+var _boards: PanelContainer
+var _boards_rows: VBoxContainer
+var _boards_tabs: HBoxContainer
+var _boards_key := "all"
+var _board_keys: Array[Array] = []   # [label, key]
 var _continue_text := ""
 # Dev affordances (TIER picker, NEW MAP) show in debug builds and the editor only.
 static var DEV := OS.is_debug_build() or OS.has_feature("editor")
@@ -254,6 +265,8 @@ func _ready() -> void:
 	_build_shop(root)
 	_build_pause(root)
 	_build_howto(root)
+	_build_boards(root)
+	_build_entry(root)
 	Game.upgrades_changed.connect(func() -> void:
 		if _shop.visible:
 			_fill_shop())
@@ -870,6 +883,10 @@ func _build_pause(root: Control) -> void:
 		pause_requested.emit(false)
 		show_howto(true))
 	v.add_child(howto)
+	var boards := _button("LEADERBOARDS", Color("8A7A2E"), 560, 76)
+	boards.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	boards.pressed.connect(func() -> void: show_boards())
+	v.add_child(boards)
 	var mainmenu := _button("MAIN MENU", Color("6E7462"), 560, 76)
 	mainmenu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mainmenu.pressed.connect(func() -> void:
@@ -982,6 +999,10 @@ func _build_title(root: Control) -> void:
 	var settings := _button("SETTINGS", Color("6E7462"), 272, 96)
 	settings.pressed.connect(func() -> void: pause_requested.emit(true))
 	row.add_child(settings)
+	var lb := _button("LEADERBOARDS", Color("8A7A2E"), 560, 88)
+	lb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	lb.pressed.connect(func() -> void: show_boards())
+	v.add_child(lb)
 	_title_bank = _label(v, "", 24, Color("9FD0E0"))
 	_title_bank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -1060,3 +1081,168 @@ func set_rampage(t: float) -> void:
 	_btn_tomahawk.text = "TOMAHAWK  FREE" if t > 0.0 else "TOMAHAWK ◆4"
 	if t > 0.0:
 		_btn_tomahawk.modulate.a = 1.0
+
+
+# ---------------------------------------------------------------- leaderboards
+
+func _panel(root: Control, w: float, h: float) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.visible = false
+	pc.anchor_left = 0.5
+	pc.anchor_right = 0.5
+	pc.anchor_top = 0.5
+	pc.anchor_bottom = 0.5
+	pc.offset_left = -w * 0.5
+	pc.offset_right = w * 0.5
+	pc.offset_top = -h * 0.5
+	pc.offset_bottom = h * 0.5
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.94)
+	sb.set_corner_radius_all(24)
+	sb.content_margin_left = 32
+	sb.content_margin_right = 32
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	pc.add_theme_stylebox_override("panel", sb)
+	root.add_child(pc)
+	return pc
+
+
+func _build_boards(root: Control) -> void:
+	_boards = _panel(root, 960, 1240)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	_boards.add_child(v)
+	var title := _label(v, "LEADERBOARDS", 44, Color.WHITE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boards_tabs = HBoxContainer.new()
+	_boards_tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	_boards_tabs.add_theme_constant_override("separation", 8)
+	v.add_child(_boards_tabs)
+	_board_keys = [["ALL-TIME", "all"]]
+	for i in Mission.count():
+		_board_keys.append([String(Mission.tier(i)["name"]), "tier:%d" % i])
+	_board_keys.append(["TODAY", "daily:" + Game.daily_date()])
+	for pair in _board_keys:
+		var b := _button(String(pair[0]), Color("3F6E91"), 0, 64)
+		b.add_theme_font_size_override("font_size", 18)
+		var k: String = pair[1]
+		b.pressed.connect(func() -> void:
+			_boards_key = k
+			_fill_boards())
+		_boards_tabs.add_child(b)
+	_boards_rows = VBoxContainer.new()
+	_boards_rows.add_theme_constant_override("separation", 6)
+	_boards_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_boards_rows)
+	var close := _button("CLOSE", Color("6E7462"), 220, 76)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func() -> void: _boards.visible = false)
+	v.add_child(close)
+
+
+func show_boards(key := "") -> void:
+	if key != "":
+		_boards_key = key
+	_fill_boards()
+	_boards.visible = true
+
+
+func _fill_boards() -> void:
+	for c in _boards_rows.get_children():
+		c.queue_free()
+	var i := 0
+	for b: Button in _boards_tabs.get_children():
+		var k: String = _board_keys[i][1]
+		b.modulate = Color.WHITE if k == _boards_key else Color(0.6, 0.6, 0.6)
+		i += 1
+	var entries := Game.board(_boards_key)
+	if entries.is_empty():
+		var l := _label(_boards_rows, "NO SCORES YET", 28, Color(1, 1, 1, 0.5))
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var rank := 1
+	for e: Dictionary in entries:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 20)
+		_boards_rows.add_child(row)
+		var mine := int(e.get("id", -1)) == Game.run_id
+		var col := Color("E8C246") if mine else (Color.WHITE if rank <= 3 else Color(1, 1, 1, 0.8))
+		var r := _label(row, "%2d." % rank, 30, col)
+		r.custom_minimum_size = Vector2(64, 0)
+		var n := _label(row, String(e["name"]), 30, col)
+		n.custom_minimum_size = Vector2(110, 0)
+		var sc := _label(row, _fmt(int(e["score"])), 30, col)
+		sc.custom_minimum_size = Vector2(230, 0)
+		sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var h := _label(row, "HVT %d/%d" % [int(e["hvt"]), int(e["total"])], 22, col)
+		h.custom_minimum_size = Vector2(130, 0)
+		var where := String(e.get("tier", "")) if _boards_key == "all" else String(e.get("date", ""))
+		_label(row, where, 20, Color(1, 1, 1, 0.55))
+		rank += 1
+
+
+# ---------------------------------------------------------------- name entry
+
+const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
+
+func _build_entry(root: Control) -> void:
+	_entry = _panel(root, 760, 720)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	_entry.add_child(v)
+	var title := _label(v, "HIGH SCORE", 48, Color("E8C246"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_entry_info = _label(v, "", 26, Color(1, 1, 1, 0.75))
+	_entry_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var hint := _label(v, "ENTER YOUR INITIALS", 22, Color(1, 1, 1, 0.55))
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 28)
+	v.add_child(row)
+	for i in 3:
+		var col := VBoxContainer.new()
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override("separation", 6)
+		row.add_child(col)
+		var up := _button("▲", Color("3F6E91"), 150, 96)
+		up.pressed.connect(func() -> void: _spin(i, -1))
+		col.add_child(up)
+		var l := _label(col, "A", 120, Color.WHITE)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.custom_minimum_size = Vector2(150, 150)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_entry_letters.append(l)
+		var dn := _button("▼", Color("3F6E91"), 150, 96)
+		dn.pressed.connect(func() -> void: _spin(i, 1))
+		col.add_child(dn)
+	var ok := _button("OK", Color("2FAF8E"), 320, 104)
+	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ok.pressed.connect(func() -> void:
+		_entry.visible = false
+		name_entered.emit(entry_name()))
+	v.add_child(ok)
+
+
+func _spin(i: int, d: int) -> void:
+	_entry_idx[i] = posmod(_entry_idx[i] + d, LETTERS.length())
+	_entry_letters[i].text = LETTERS[_entry_idx[i]]
+	Sfx.play("pop", -16.0, 0.2)
+
+
+func entry_name() -> String:
+	var n := ""
+	for i in 3:
+		n += LETTERS[_entry_idx[i]]
+	return n
+
+
+func show_entry(info: String) -> void:
+	var last := String(Game._save.get_value("settings", "last_name", "AAA"))
+	for i in 3:
+		var idx := LETTERS.find(last[i]) if i < last.length() else 0
+		_entry_idx[i] = maxi(idx, 0)
+		_entry_letters[i].text = LETTERS[_entry_idx[i]]
+	_entry_info.text = info
+	_entry.visible = true
