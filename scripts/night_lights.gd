@@ -15,10 +15,34 @@ static var _lit_mat: StandardMaterial3D = null
 static var _lit_mat_cool: StandardMaterial3D = null
 
 var night := false
+var _lit := 1.0
+
+# Fire glow: a pool of GLOW_LIGHTS omni lights parked on the biggest fire
+# clusters (burning tiles + burning chunks, binned at GLOW_BIN m), refreshed
+# every GLOW_T s, flickering in between. Omni lights are capped at 8 per mesh
+# on Mobile and the terrain is one mesh, so the pool stays small and leaves
+# room for blast flashes.
+const GLOW_LIGHTS := 4
+const GLOW_BIN := 6.0
+const GLOW_T := 0.6
+var _glow: Array[OmniLight3D] = []
+var _glow_target: Array[float] = []
+var _glow_t := 0.0
 
 
 func _ready() -> void:
 	add_to_group("night_lights")
+	for i in GLOW_LIGHTS:
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.55, 0.2)
+		l.omni_range = 9.0
+		l.omni_attenuation = 1.4
+		l.light_energy = 0.0
+		l.shadow_enabled = false
+		l.visible = false
+		get_parent().add_child.call_deferred(l)
+		_glow.append(l)
+		_glow_target.append(0.0)
 var _sweep_t := 0.0
 var _pending: Array[Dictionary] = []   # {"mi": MeshInstance3D, "t": float}
 
@@ -43,6 +67,7 @@ static func tag_window(mi: MeshInstance3D, cool := false, always := false) -> vo
 
 
 func update(lit: float) -> void:
+	_lit = lit
 	if night and lit > OFF_ABOVE:
 		set_night(false)
 	elif not night and lit < ON_BELOW:
@@ -70,6 +95,16 @@ func set_night(on: bool) -> void:
 
 
 func _process(dt: float) -> void:
+	_glow_t -= dt
+	if _glow_t <= 0.0:
+		_glow_t = GLOW_T
+		_place_glow()
+	for i in _glow.size():
+		var l := _glow[i]
+		if not l.visible:
+			continue
+		var tgt := _glow_target[i] * (1.0 - _lit * 0.75) * randf_range(0.8, 1.15)
+		l.light_energy = lerpf(l.light_energy, tgt, minf(dt * 9.0, 1.0))
 	if not _pending.is_empty():
 		var keep: Array[Dictionary] = []
 		for p in _pending:
@@ -105,3 +140,52 @@ static func _pane_ok(mi: MeshInstance3D) -> bool:
 	if c.building and c.building.is_collapsed:
 		return false
 	return true
+
+
+## Bin every burning thing into GLOW_BIN cells and park the lights on the
+## heaviest cells, brightness by how much is burning there.
+func _place_glow() -> void:
+	var fg := get_tree().get_first_node_in_group("fire_grid") as FireGrid
+	if fg == null or not is_instance_valid(fg):
+		for l in _glow:
+			l.visible = false
+		return
+	var bins: Dictionary = {}   # Vector2i → [count, sum_pos]
+	for k in fg.burning_set.keys():
+		var c := fg._center_of(int(k))
+		_bin(bins, c, 1.0)
+	for n in get_tree().get_nodes_in_group("chunks"):
+		var ch := n as Chunk
+		if ch and ch.burning:
+			_bin(bins, ch.global_position, 1.6)   # a burning wall is brighter than a tile of grass
+	var ranked: Array[Vector2i] = []
+	for key: Vector2i in bins.keys():
+		ranked.append(key)
+	ranked.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return float(bins[a][0]) > float(bins[b][0]))
+	for i in _glow.size():
+		var l := _glow[i]
+		if i < ranked.size():
+			var e: Array = bins[ranked[i]]
+			var w := float(e[0])
+			var p: Vector3 = (e[1] as Vector3) / w
+			if not l.visible:
+				l.global_position = p + Vector3(0, 2.2, 0)
+				l.light_energy = 0.0
+			else:
+				l.global_position = l.global_position.lerp(p + Vector3(0, 2.2, 0), 0.5)
+			l.visible = true
+			_glow_target[i] = clampf(0.8 + w * 0.35, 0.8, 4.0)
+		else:
+			l.visible = false
+			_glow_target[i] = 0.0
+
+
+static func _bin(bins: Dictionary, p: Vector3, w: float) -> void:
+	var key := Vector2i(int(floor(p.x / GLOW_BIN)), int(floor(p.z / GLOW_BIN)))
+	if bins.has(key):
+		var e: Array = bins[key]
+		e[0] = float(e[0]) + w
+		e[1] = (e[1] as Vector3) + p * w
+	else:
+		bins[key] = [w, p * w]

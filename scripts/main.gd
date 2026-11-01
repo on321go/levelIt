@@ -151,6 +151,11 @@ func _smoke_test() -> void:
 		if (c as Chunk).burning:
 			burning += 1
 	print("[smoke] burning chunks after thermite: ", burning)
+	var glows := 0
+	for l in night._glow:
+		if l.visible:
+			glows += 1
+	print("[smoke] fire glow lights on: ", glows, " (burning tiles ", fire_grid.burning_set.size(), ")")
 	Game.add_tokens(6)
 	_howitzer(tgt + Vector3(12, 0, 0), null)
 	await get_tree().create_timer(3.0).timeout
