@@ -117,10 +117,19 @@ func _ready() -> void:
 	hud.next_map_requested.connect(_on_next_map)
 	hud.scope_requested.connect(open_scope)
 	hud.pause_requested.connect(func(on: bool) -> void:
-		if on and (sniper_active or _bullet_time):
-			return   # the scope's own timers run unpaused; don't pause under it
+		# Scope timers are pause-aware (process_always=false, ignore_time_scale=true),
+		# so pausing under the scope or in bullet-time is fine.
 		get_tree().paused = on
+		if on:
+			_aiming = false
+			_lining = false
+			hud.clear_strike_line()
 		hud.show_pause(on))
+	hud.howto_requested.connect(func(on: bool) -> void:
+		get_tree().paused = on)
+	hud.play_requested.connect(func() -> void:
+		if not Game.setting("howto_seen", false):
+			hud.show_howto(true))
 	hud.upgrade_requested.connect(func(key: String) -> void:
 		if Game.buy_upgrade(key):
 			Sfx.play("ding", -4.0)
@@ -1033,7 +1042,7 @@ func _check_mission_end() -> void:
 	Game.add_bank(Game.score)   # kept score goes to the garage bank
 	hud.set_best(best)
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
-	get_tree().create_timer(2.2, true, false, true).timeout.connect(
+	get_tree().create_timer(2.2, false, false, true).timeout.connect(
 		hud.show_result.bind(hvt_escaped == 0, Game.score, wreck, hvt_killed, hvts.size(), next_name, best, new_best))
 
 
@@ -1156,7 +1165,7 @@ func _drain_sniper_queue() -> void:
 		var nxt: Hvt = _sniper_queue.pop_front()
 		if is_instance_valid(nxt) and not nxt.down and nxt.is_exposed \
 				and nxt.state in [Hvt.State.EVACUATE, Hvt.State.WAITING, Hvt.State.STRANDED]:
-			get_tree().create_timer(0.6, true, false, true).timeout.connect(func() -> void:
+			get_tree().create_timer(0.6, false, false, true).timeout.connect(func() -> void:
 				if not sniper_active and is_instance_valid(nxt) and not nxt.down:
 					_enter_sniper(nxt))
 			break
@@ -1166,7 +1175,7 @@ func _close_sniper_after(delay: float) -> void:
 	if _sniper_closing:
 		return
 	_sniper_closing = true
-	get_tree().create_timer(delay, true, false, true).timeout.connect(_exit_sniper)
+	get_tree().create_timer(delay, false, false, true).timeout.connect(_exit_sniper)
 
 
 func skip_sniper() -> void:

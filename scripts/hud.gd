@@ -14,6 +14,7 @@ signal boost_requested(key: String)
 signal pause_requested(on: bool)
 signal play_requested
 signal title_requested
+signal howto_requested(on: bool)
 
 var _score: Label
 var _mult: Label
@@ -56,6 +57,9 @@ var _title: Control
 var _title_sub: Label
 var _title_bank: Label
 var _game_ui: Array[Control] = []
+var _howto: PanelContainer
+# Dev affordances (TIER picker, NEW MAP) show in debug builds and the editor only.
+static var DEV := OS.is_debug_build() or OS.has_feature("editor")
 var _line: Line2D
 var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
@@ -231,6 +235,7 @@ func _ready() -> void:
 	_build_title(root)
 	_build_shop(root)
 	_build_pause(root)
+	_build_howto(root)
 	Game.upgrades_changed.connect(func() -> void:
 		if _shop.visible:
 			_fill_shop())
@@ -532,7 +537,6 @@ func _build_scope(root: Control) -> void:
 
 func show_scope(on: bool) -> void:
 	_scope.visible = on
-	_btn_pause.visible = not on
 	if on:
 		_cross.position = get_viewport().get_visible_rect().size * 0.5
 
@@ -814,6 +818,7 @@ func _build_pause(root: Control) -> void:
 	row2.alignment = BoxContainer.ALIGNMENT_CENTER
 	row2.add_theme_constant_override("separation", 16)
 	v.add_child(row2)
+	row2.visible = DEV
 	var newmap := _button("NEW MAP", Color("6E7462"), 272, 88)
 	newmap.pressed.connect(func() -> void:
 		pause_requested.emit(false)
@@ -826,6 +831,12 @@ func _build_pause(root: Control) -> void:
 		tier_cycle_requested.emit())
 	row2.add_child(tierb)
 	_setting_btns["_tier"] = [tierb, "TIER"]
+	var howto := _button("HOW TO PLAY", Color("6E7462"), 560, 76)
+	howto.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	howto.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		show_howto(true))
+	v.add_child(howto)
 	var mainmenu := _button("MAIN MENU", Color("6E7462"), 560, 76)
 	mainmenu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mainmenu.pressed.connect(func() -> void:
@@ -871,7 +882,7 @@ func _refresh_settings() -> void:
 
 func show_pause(on: bool) -> void:
 	_pause.visible = on
-	_btn_pause.visible = not on and not _scope.visible
+	_btn_pause.visible = not on and not _title.visible
 
 
 # ---------------------------------------------------------------- title
@@ -949,4 +960,61 @@ func show_title(on: bool) -> void:
 	if on:
 		_title_sub.text = "%s   ·   BEST %s" % [_seed.text.to_upper(), _fmt(Game.best_for_label)] if Game.best_for_label > 0 else _seed.text.to_upper()
 		_title_bank.text = "BANK  %s" % _fmt(Game.bank())
-	_btn_pause.visible = not on and not _scope.visible
+	_btn_pause.visible = not on
+
+
+# ---------------------------------------------------------------- how to play
+
+const HOWTO := [
+	["TAP", "to drop a strike where your finger is. Drag to pan, pinch to zoom."],
+	["DRONES ARE FREE", "three pips that recharge. Ordnance costs ◆ tokens — earn them by wrecking things and blowing fuel."],
+	["AA DOMES", "shoot drones down. Level the turret with ordnance first."],
+	["GUN RUN", "drag a line; the jet strafes along it."],
+	["THE TARGET", "hides in a compound. Damage it and he runs for a helicopter — the scope opens: drag to aim, let go to fire."],
+	["RECON", "a drone that marks what's under the roofs nearby. Find him first."],
+]
+
+func _build_howto(root: Control) -> void:
+	_howto = PanelContainer.new()
+	_howto.visible = false
+	_howto.anchor_left = 0.5
+	_howto.anchor_right = 0.5
+	_howto.anchor_top = 0.5
+	_howto.anchor_bottom = 0.5
+	_howto.offset_left = -460
+	_howto.offset_right = 460
+	_howto.offset_top = -600
+	_howto.offset_bottom = 600
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.94)
+	sb.set_corner_radius_all(24)
+	sb.content_margin_left = 36
+	sb.content_margin_right = 36
+	sb.content_margin_top = 28
+	sb.content_margin_bottom = 28
+	_howto.add_theme_stylebox_override("panel", sb)
+	root.add_child(_howto)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	_howto.add_child(v)
+	var title := _label(v, "HOW TO PLAY", 44, Color.WHITE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for row: Array in HOWTO:
+		var h := _label(v, String(row[0]), 28, Color("E8A33A"))
+		h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var b := _label(v, String(row[1]), 24, Color(1, 1, 1, 0.8))
+		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(840, 0)
+	var ok := _button("GOT IT", Color("2FAF8E"), 420, 104)
+	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ok.pressed.connect(func() -> void: show_howto(false))
+	v.add_child(ok)
+
+
+func show_howto(on: bool) -> void:
+	_howto.visible = on
+	howto_requested.emit(on)
+	if not on:
+		Game.set_setting("howto_seen", true)
