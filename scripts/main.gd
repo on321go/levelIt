@@ -1072,7 +1072,11 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 		if not (b is Node3D):
 			continue
 		var bp: Vector3 = (b as Node3D).global_position
-		var fall := clampf(1.0 - bp.distance_to(pos) / radius, 0.0, 1.0)
+		# Plateau falloff (2026-11-01): near-full damage through the inner two
+		# thirds, tailing off only at the rim. Linear falloff made every blast a
+		# point weapon — a Hellfire 2 m off did half damage and nothing fell.
+		var k := bp.distance_to(pos) / radius
+		var fall := clampf(1.0 - k * k, 0.0, 1.0)
 		if b is Chunk:
 			var c := b as Chunk
 			if fall > 0.55 and randf() < 0.14:
@@ -1093,7 +1097,9 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 			var v := (10.0 + 14.0 * fall) * power
 			(b as Soldier).knock(dir * v + Vector3.UP * v * 0.8)
 		elif b is Heli:
-			(b as Heli).damage(power * fall * 1.5, pos, power)
+			# A clean Hellfire (power 1.0) kills a landed heli (hp 2.0): stranding
+			# him is worth one token. Rim hits still take two.
+			(b as Heli).damage(power * fall * 2.1, pos, power)
 		elif b is AaTurret:
 			(b as AaTurret).damage(power * fall * 1.5, pos, power)
 		elif b is Hvt:
