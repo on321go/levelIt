@@ -2,7 +2,7 @@
 
 > Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs, now in the repo) plus this file; source of truth for behaviour is the code.
 
-**Last updated:** 2026-10-31 (session 3, in progress) · **Project:** `~/blowitup` (git `main`, last commit of this session is the HANDOFF update) · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
+**Last updated:** 2026-11-01 (session 3, closed) · **Project:** `~/blowitup` (git `main`, last commit of this session is the HANDOFF update) · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
 
 ---
 
