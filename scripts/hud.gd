@@ -159,14 +159,14 @@ func _ready() -> void:
 	trp.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hvts = _label(tr, "", 26, Color("E8473A"))
+	_hvts = _label(tr, "", 26, Color("FF6A5E"))
 	_hvts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_seed = _label(tr, "", 20, Color(1, 1, 1, 0.7))
+	_seed = _label(tr, "", 22, Color.WHITE)
 	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
+	_best = _label(tr, "", 22, Color.WHITE)
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	# Perf readout: fps · draw calls · k primitives (previous frame).
-	_perf = _label(tr, "", 20, Color(1, 1, 1, 0.6))
+	_perf = _label(tr, "", 22, Color.WHITE)
 	_perf.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	# After the mission ends and the panel is dismissed, the way out stays on screen.

@@ -10,12 +10,11 @@ config_version=5
 
 [application]
 
-boot_splash/bg_color=Color(0.886, 0.855, 0.784, 1)
-boot_splash/show_image=false
-
 config/name="blowitup"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
+boot_splash/bg_color=Color(0.886, 0.855, 0.784, 1)
+boot_splash/show_image=false
 config/icon="res://icon.png"
 
 [autoload]
