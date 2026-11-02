@@ -41,12 +41,13 @@ const TIERS: Array[Dictionary] = [
 		},
 	},
 	{
+		# Journey difficulty (Joey, 2026-11-02): 2 targets for the first two sectors, 3 from Downtown on.
 		"name": "SUBURBS", "recipe": "suburbs",
-		"hvt_count": 3, "bases": 3, "depots": 3, "gunship": true,
+		"hvt_count": 2, "bases": 3, "depots": 3, "gunship": true,
 	},
 	{
 		"name": "INDUSTRIAL", "recipe": "industrial",
-		"hvt_count": 3, "bases": 3, "depots": 4, "gunship": true,
+		"hvt_count": 2, "bases": 3, "depots": 4, "gunship": true,
 		"tankers": true, "apc": true, "pipelines": 2,
 	},
 	{

@@ -329,8 +329,13 @@ func unregister_debris(n: Node) -> void:
 
 
 ## Journey: the next sector keeps the run (score, tokens, boosts, run id) and
-## only drops the chain and the debris list.
+## only drops the chain and the debris list. Tokens carry but are capped
+## (Joey, 2026-11-02: arriving with 6 is a lot) so frugality still pays
+## without handing the next sector a war chest.
+const SECTOR_TOKEN_CAP := 4
+
 func next_sector() -> void:
+	tokens = mini(tokens, SECTOR_TOKEN_CAP)
 	mult = 1
 	_chain_t = 0.0
 	_debris.clear()
