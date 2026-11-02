@@ -63,9 +63,11 @@ const TIERS: Array[Dictionary] = [
 		# Airport: runway + apron airside, terminal / hangars / fuel farm / ATC
 		# landside; airliners as fuel targets, traffic overhead, bowsers on the
 		# service road. `planes` = airliners parked at the start.
-		"name": "AIRPORT", "recipe": "airport",
-		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
-		"tankers": true, "planes": 4,
+		# `size` 2 = a 160 m map (Joey, 2026-11-02: open recipes can be big; the
+		# core stays one airport, the rest is fringe). Unit caps are per map.
+		"name": "AIRPORT", "recipe": "airport", "size": 2,
+		"hvt_count": 3, "bases": 3, "depots": 3, "gunship": true, "apc": true,
+		"tankers": true, "planes": 5,
 	},
 ]
 

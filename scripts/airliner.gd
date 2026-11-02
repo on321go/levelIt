@@ -15,7 +15,7 @@ enum State { PARKED, TAXI, ROLL, CLIMB, CRUISE, APPROACH, ROLLOUT, GONE }
 
 const LEN := 9.0
 const SPAN := 9.5
-const TAXI_SPEED := 8.0
+const TAXI_SPEED := 10.0
 const ROTATE_SPEED := 30.0     # m/s on the roll at which it lifts
 const ROLL_ACCEL := 9.0
 const BRAKE := 7.0
@@ -35,7 +35,6 @@ var _speed := 0.0
 var _heading := Vector3(0, 0, -1)
 var _roll_dir := Vector3(1, 0, 0)
 var _roll_end := 0.0           # x (along _roll_dir) where a landing roll-out must have stopped
-var _after_roll: Array[Vector3] = []   # taxi-in route once a landing has slowed
 var _boomed := false
 var _fire_t := 0.0
 var _fire_grid: FireGrid = null
@@ -152,14 +151,14 @@ func depart(wps: Array[Vector3], roll_dir: Vector3) -> void:
 
 
 ## Appear at `from` in the air, touch down heading `roll_dir` at `touchdown`,
-## roll out, then taxi `taxi_in` to the stand at its end.
-func arrive(from: Vector3, touchdown: Vector3, roll_dir: Vector3, taxi_in: Array[Vector3], stand_pos: Vector3) -> void:
+## roll out, then taxi to `stand_pos` (the Airfield routes it from wherever
+## the roll-out ends).
+func arrive(from: Vector3, touchdown: Vector3, roll_dir: Vector3, stand_pos: Vector3) -> void:
 	global_position = from
 	_roll_dir = roll_dir.normalized()
 	_heading = _roll_dir
 	_face()
 	_wps = [touchdown]
-	_after_roll = taxi_in.duplicate()
 	stand = stand_pos
 	_speed = ROTATE_SPEED * 0.9
 	state = State.APPROACH
@@ -260,8 +259,9 @@ func _physics_process(dt: float) -> void:
 			_advance(dt, _roll_dir * _speed)
 			_ground_check()
 			if _speed <= TAXI_SPEED:
-				_wps = _after_roll
-				_after_roll = []
+				_wps = []
+				if airfield and airfield.has_method("arrive_route_from") and stand != Vector3.INF:
+					_wps = airfield.call("arrive_route_from", global_position.x, stand.x)
 				state = State.TAXI if not _wps.is_empty() else State.PARKED
 				if state == State.PARKED:
 					park_at(global_position, _heading)
@@ -303,7 +303,7 @@ func _face() -> void:
 
 
 func _off_map(margin: float) -> bool:
-	var half := 40.0 + margin
+	var half: float = (airfield.get("half") if airfield else 40.0) + margin
 	return absf(global_position.x) > half or absf(global_position.z) > half
 
 

@@ -21,7 +21,7 @@ const GUNRUN_MAX := 30.0         # longer drags are cut here
 const GUNRUN_R := 1.5            # cannon hit radius (strip ≈ 3 m wide)
 var _gunrun_hits := 0
 
-const WORLD := 80.0     # one district; `world_size` is the live play-area size (districts × WORLD)
+const WORLD := 80.0     # the standard map; `world_size` is the live play-area size (tier `size` × WORLD)
 const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
 const PITCH := 30.0
 const YAW := 45.0
@@ -56,7 +56,7 @@ var _outer_ground: StaticBody3D
 
 var rng := RandomNumberGenerator.new()
 var seed_value := 0
-var world_size := WORLD  # play-area side in metres for the current map (from the tier's `districts`)
+var world_size := WORLD  # play-area side in metres for the current map (from the tier's `size`)
 var buildings_total := 0
 var buildings_down := 0
 
@@ -445,7 +445,7 @@ func _smoke_airport() -> void:
 	var p0 := first.global_position
 	af.depart_plane(first)
 	var states: Array[int] = []
-	for i in 22:
+	for i in 32:
 		await get_tree().create_timer(1.0).timeout
 		if not is_instance_valid(first):
 			states.append(-1)
@@ -743,15 +743,17 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	world.add_child(fire_grid)
 	fire_grid.fire_pool = fire_pool
 	var m := Mission.tier(tier)
-	var districts := int(m.get("districts", 1))
-	if OS.has_environment("BIU_DISTRICTS"):   # headless: force the map size (1c will fill it)
-		districts = clampi(int(OS.get_environment("BIU_DISTRICTS")), 1, 4)
-	world_size = WORLD * districts
+	var size := int(m.get("size", 1))
+	if OS.has_environment("BIU_SIZE"):   # headless: force the map size
+		size = clampi(int(OS.get_environment("BIU_SIZE")), 1, 4)
+	if Mission.is_tutorial(tier):
+		size = 1
+	world_size = WORLD * size
 	# 80 m → 64 tiles = 96 m: play area + ramp to the outer plane; tiled in 24 m terrain tiles.
 	fire_grid.setup(FireGrid.tiles_for(world_size), 1.5, rng, world_size * 0.5 + FireGrid.PLAY_MARGIN)
 	fire_grid.ignited.connect(_on_tile_ignited)
 
-	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, m)
+	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, world_size, m)
 	_stats = stats
 	buildings_total = int(stats["buildings"])
 	_bake_ms = int(stats.get("bake_ms", 0))
