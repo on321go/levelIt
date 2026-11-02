@@ -441,7 +441,7 @@ func _smoke_airport() -> void:
 			(n as Gunship).destroy(Vector3.ZERO, 0.1)
 	await get_tree().create_timer(0.5).timeout
 	# 1. Departure: taxi → roll → climb → gone.
-	var first: Airliner = af.planes[0]
+	var first: Airliner = af.any_parked()
 	var p0 := first.global_position
 	af.depart_plane(first)
 	var states: Array[int] = []
@@ -473,10 +473,65 @@ func _smoke_airport() -> void:
 			break
 	print("[smoke] arrival: spawned ", arr != null, " parked ", arrived, " at ", arr.global_position if (arr and is_instance_valid(arr)) else Vector3.INF,
 			" planes ", before, "->", af.planes.size())
+	# 7. (runs first, on a clean runway) The second HVT gets away: escaped once the jet is off the map.
+	if hvts.size() >= 2:
+		var h1 := hvts[1]
+		var stand1 := h1.helipad as PlaneStand
+		var jet1 := stand1.airfield.plane_at(stand1.global_position) if stand1 else null
+		var e0 := hvt_escaped
+		var k1 := hvt_killed
+		print("[smoke] hvt by jet: second: state ", h1.state, " down ", h1.down, " jet ", jet1 != null, " jet alive ", (not jet1.is_destroyed) if jet1 else false)
+		h1.evacuate()
+		var away := false
+		var boarded1 := false
+		for i in 90:
+			await get_tree().create_timer(0.5).timeout
+			if is_instance_valid(h1) and h1.riding != null:
+				boarded1 = true
+			if hvt_escaped > e0 or hvt_killed > k1:
+				away = hvt_escaped > e0
+				break
+		print("[smoke] hvt by jet: second boarded ", boarded1, " escaped ", away, " escaped count ", e0, "->", hvt_escaped, " killed ", k1, "->", hvt_killed,
+				" valid ", is_instance_valid(h1))
+	# 6. HVT escape by jet: flush him, he boards the reserved plane; kill it on the roll → HVT DOWN.
+	if hvts.size() >= 2:
+		var h0 := hvts[0]
+		var stand0 := h0.helipad as PlaneStand
+		var jet0 := stand0.airfield.plane_at(stand0.global_position) if stand0 else null
+		h0.evacuate()
+		var boarded := false
+		for i in 40:
+			await get_tree().create_timer(0.5).timeout
+			if h0.riding != null:
+				boarded = true
+				break
+		var k0 := hvt_killed
+		var jet_state := -1
+		if boarded and jet0 and is_instance_valid(jet0):
+			for i in 30:   # wait for the roll
+				await get_tree().create_timer(0.5).timeout
+				if jet0.state == Airliner.State.ROLL:
+					break
+			jet_state = jet0.state
+			explode(jet0.global_position + Vector3(0, 0.5, 0), 3.5, 1.0)
+			await get_tree().create_timer(0.8).timeout
+		print("[smoke] hvt by jet: stand ", stand0 != null, " jet ", jet0 != null, " boarded ", boarded, " jet state at hit ", jet_state,
+				" (ROLL 2) jet destroyed ", (jet0.is_destroyed if (jet0 and is_instance_valid(jet0)) else false), " hvt killed ", k0, "->", hvt_killed,
+				" down ", h0.down)
 	# 2. Hellfire on a parked airliner: dies, fuel goes up (+1 token via Airfield.detonated).
 	Game.tokens = 0
 	var tok0 := Game.tokens
-	var parked: Airliner = af.planes[0]
+	var parked: Airliner = af.any_parked()
+	if parked == null:   # only HVT jets left: take one that isn't the first two HVTs'
+		for q in af.planes:
+			if is_instance_valid(q) and q.state == Airliner.State.PARKED and not q.is_destroyed:
+				var mine := false
+				for k in mini(2, hvts.size()):
+					if hvts[k].helipad.global_position.distance_to(q.global_position) < 2.5:
+						mine = true
+				if not mine:
+					parked = q
+					break
 	var pp := parked.global_position
 	explode(pp + Vector3(1.0, 0.5, 0), 3.5, 1.0)
 	await get_tree().create_timer(1.2).timeout
@@ -485,15 +540,16 @@ func _smoke_airport() -> void:
 	# 3. Crater on the runway, then a departure rolls into it.
 	fire_grid.crater(Vector3(-10.0, 0, Airfield.RUNWAY_Z), 7.0)
 	await get_tree().process_frame
-	var runner: Airliner = null
-	for q in af.planes:
-		if is_instance_valid(q) and q.state == Airliner.State.PARKED and not q.is_destroyed:
-			runner = q
-			break
+	var runner: Airliner = af.any_parked()
+	if runner == null:   # both HVTs are resolved by now: any parked jet will do
+		for q in af.planes:
+			if is_instance_valid(q) and q.state == Airliner.State.PARKED and not q.is_destroyed:
+				runner = q
+				break
 	Game.tokens = 0
 	var tok1 := Game.tokens
 	if runner:
-		af.depart_plane(runner)
+		af.depart_plane(runner, true)   # the spare HVT jet is fine for this
 	var crashed := false
 	for i in 16:
 		await get_tree().create_timer(1.0).timeout
@@ -1870,7 +1926,7 @@ func _sniper_shot(screen: Vector2) -> void:
 			_close_sniper_after(0.8)
 	elif armoured:
 		ExplosionFX.spawn(self, hit_pos, 0.5)
-		hud.toast("ARMOURED — BOMB THE TANK", Color("E8A33A"))
+		hud.toast("ARMOURED — BOMB THE TANK" if hvt.riding is Vehicle else "HE'S ABOARD — BRING IT DOWN", Color("E8A33A"))
 		if sniper_rounds <= 0:
 			hud.toast("OUT OF ROUNDS", Color("E8A33A"))
 			_close_sniper_after(0.8)

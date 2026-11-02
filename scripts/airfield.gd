@@ -28,27 +28,57 @@ var _depart_t := 12.0
 var _arrive_t := 26.0
 var _cruise_t := 9.0
 var _rng := RandomNumberGenerator.new()
-var _reserved_x := INF                   # stage C: the HVT's stand, never used by traffic
+var reserved: Array[float] = []          # the HVTs' stands (jet parked from the start; traffic never touches them)
 
 
-static func create(world: Node3D, rng: RandomNumberGenerator, parked: int, reserved_x: float = INF) -> Airfield:
+## `reserve` stands get an HVT jet each (WorldGen hands them out as LZs);
+## `parked` more airliners fill the rest for traffic and as fuel targets.
+static func create(world: Node3D, rng: RandomNumberGenerator, parked: int, reserve := 0) -> Airfield:
 	var a := Airfield.new()
 	a.name = "Airfield"
 	a._rng.seed = rng.randi()
-	a._reserved_x = reserved_x
 	a.add_to_group("barrels")
 	a.add_to_group("airfield")
 	world.add_child(a)
-	var xs := STAND_XS.duplicate()
-	xs.shuffle()
+	var xs: Array[float] = []
+	xs.assign(STAND_XS)
+	var r := rng   # seeded order: which stands are the HVTs' is part of the map
+	for i in range(xs.size() - 1, 0, -1):
+		var j := r.randi_range(0, i)
+		var tmp: float = xs[i]
+		xs[i] = xs[j]
+		xs[j] = tmp
 	for x in xs:
-		if parked <= 0:
-			break
-		if is_equal_approx(x, reserved_x):
-			continue
-		a._spawn_parked(x)
-		parked -= 1
+		if a.reserved.size() < reserve:
+			a.reserved.append(x)
+			a._spawn_parked(x)
+		elif parked > 0:
+			a._spawn_parked(x)
+			parked -= 1
 	return a
+
+
+func is_reserved(x: float) -> bool:
+	for rx in reserved:
+		if is_equal_approx(rx, x):
+			return true
+	return false
+
+
+## A parked airliner that isn't an HVT's jet (traffic / smoke test).
+func any_parked() -> Airliner:
+	for p in planes:
+		if is_instance_valid(p) and p.state == Airliner.State.PARKED and not p.is_destroyed and not is_reserved(p.global_position.x):
+			return p
+	return null
+
+
+## The plane parked on the stand at `pos`, if any.
+func plane_at(pos: Vector3) -> Airliner:
+	for p in planes:
+		if is_instance_valid(p) and p.state == Airliner.State.PARKED and p.global_position.distance_to(pos) < 2.5:
+			return p
+	return null
 
 
 func stand_pos(x: float) -> Vector3:
@@ -72,10 +102,11 @@ func _spawn_parked(x: float) -> Airliner:
 
 
 func free_stand() -> float:
-	var xs := STAND_XS.duplicate()
+	var xs: Array[float] = []
+	xs.assign(STAND_XS)
 	xs.shuffle()
 	for x in xs:
-		if is_equal_approx(x, _reserved_x):
+		if is_reserved(x):
 			continue
 		var p: Variant = _stands_taken.get(x)
 		if p == null or not is_instance_valid(p):
@@ -93,8 +124,11 @@ func arrive_route(to_x: float) -> Array[Vector3]:
 	return [Vector3(LINK_X, 0, RUNWAY_Z), Vector3(LINK_X, 0, TAXI_Z), Vector3(to_x, 0, TAXI_Z), stand_pos(to_x)]
 
 
-func depart_plane(p: Airliner) -> void:
+## `force`: a reserved (HVT) jet leaves only when its stand sends it.
+func depart_plane(p: Airliner, force := false) -> void:
 	if p.state != Airliner.State.PARKED:
+		return
+	if not force and is_reserved(p.global_position.x):
 		return
 	for x: float in _stands_taken.keys():
 		if _stands_taken[x] == p:
@@ -131,7 +165,7 @@ func _process(dt: float) -> void:
 			var parked: Array[Airliner] = []
 			for p in planes:
 				if is_instance_valid(p) and p.state == Airliner.State.PARKED and p.passenger == null \
-						and not is_equal_approx(p.global_position.x, _reserved_x):
+						and not is_reserved(p.global_position.x):
 					parked.append(p)
 			if not parked.is_empty():
 				depart_plane(parked[_rng.randi() % parked.size()])

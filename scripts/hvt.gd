@@ -18,7 +18,7 @@ var compound: Building = null
 var extraction: Vector3 = Vector3.ZERO
 var helipad: Helipad = null
 var down := false
-var riding: Vehicle = null       # aboard the tank: hidden, armoured, position driven by it
+var riding: Node3D = null        # aboard the tank or a jet: hidden, armoured, position driven by it
 var is_exposed := false
 
 var _target := Vector3.ZERO
@@ -129,6 +129,14 @@ func _board() -> void:
 	state = State.DONE
 	visible = false
 	collision_layer = 0
+	if helipad and helipad.has_method("board_plane"):
+		# Airport: he's aboard a jet that still has to taxi, roll and climb —
+		# escaped only once it's away (Airliner → ride_escaped / ride_killed).
+		var plane: Airliner = helipad.call("board_plane", self)
+		if plane:
+			riding = plane
+			collision_mask = 0
+			return
 	if helipad:
 		helipad.lift_off()
 	escaped.emit(self)
@@ -136,7 +144,7 @@ func _board() -> void:
 
 ## Taken aboard an armoured vehicle (Tank rescue). Still "exposed" for the
 ## scope, but rounds hit armour; ordnance has to kill the vehicle.
-func ride_in(v: Vehicle) -> void:
+func ride_in(v: Node3D) -> void:
 	riding = v
 	_visual.visible = false
 	collision_layer = 0
@@ -154,6 +162,7 @@ func ride_escaped() -> void:
 ## The vehicle died with him aboard.
 func ride_killed(at: Vector3) -> void:
 	riding = null
+	visible = true
 	_visual.visible = true
 	collision_layer = 1
 	collision_mask = 1

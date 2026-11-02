@@ -83,7 +83,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var atc_done := false
 	var fuel_farms := 0
 	if recipe == "airport":
-		_airfield(world, rng, fg, stats, int(mission.get("planes", 4)))
+		_airfield(world, rng, fg, stats, int(mission.get("planes", 4)), hvt_count)
 		for sx: float in [-1.0, 1.0]:   # ramp crews on the apron
 			squad_lots.append(Vector3(sx * 16.0, 0, Airfield.APRON_Z - 3.5))
 	for cell in cells:
@@ -230,14 +230,24 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	for lot in house_lots:
 		if not lot in candidates:
 			candidates.append(lot)
+	# Airport: the LZs are the reserved apron stands (a jet each), dealt out in order.
+	var stands: Array[Vector3] = []
+	if recipe == "airport":
+		var af := stats["airfield"] as Airfield
+		for x in af.reserved:
+			stands.append(af.stand_pos(x))
 	for lot in candidates:
-		if compounds.size() >= hvt_count or open_lots.size() <= lzs.size():
+		if compounds.size() >= hvt_count or (stands.size() if recipe == "airport" else open_lots.size()) <= lzs.size():
 			break
 		var ok := true
 		for c2 in compounds:
 			if lot.distance_to(c2) < CELL * 2.0:
 				ok = false
 		if not ok:
+			continue
+		if recipe == "airport":
+			compounds.append(lot)
+			lzs.append(stands[lzs.size()])
 			continue
 		var lz := Vector3.INF
 		var best := INF
@@ -272,7 +282,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			else:
 				_grove(world, rng, fg, lot, rng.randi_range(1, 3))
 	for i in compounds.size():
-		_place_hvt(world, rng, fg, stats, compounds[i], lzs[i])
+		_place_hvt(world, rng, fg, stats, compounds[i], lzs[i], recipe == "airport")
 	if with_gunship and not compounds.is_empty():
 		# One patrol gunship per map, over a random compound.
 		var gun := Gunship.create_patrol(compounds[rng.randi() % compounds.size()])
@@ -546,7 +556,7 @@ static func _chunk(b: Building, kind: Chunk.Kind, f: int, size: Vector3, pos: Ve
 ## Airside: runway along x at Airfield.RUNWAY_Z, parallel taxiway, two
 ## connectors, the apron with its stands, edge lights (night panes), and the
 ## Airfield node that runs the traffic. All terrain paint — strikes crater it.
-static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, parked: int) -> void:
+static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, parked: int, reserve: int) -> void:
 	var half := 40.0
 	fg.terrain.flatten_rect(Vector3(0, 0, 13.0), Vector2(half, 27.0))   # whole airside band
 	var grey := Palette.SIDEWALK.darkened(0.08)
@@ -595,7 +605,7 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 	# Apron AA: the planes are Hellfire targets, not free drone kills.
 	for sx: float in [-1.0, 1.0]:
 		world.add_child(AaTurret.create(Vector3(sx * 34.0, 0, Airfield.APRON_Z + 4.0)))
-	var af := Airfield.create(world, rng, parked)
+	var af := Airfield.create(world, rng, parked, reserve)
 	stats["airfield"] = af
 	stats["barrels"] = int(stats["barrels"]) + af.planes.size()
 
@@ -1233,8 +1243,9 @@ static func _depot(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cove
 		world.add_child(AaTurret.create(lot + Vector3(cos(ang), 0, sin(ang)) * 4.6))
 
 
-static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, lot: Vector3, lz: Vector3) -> void:
-	fg.terrain.flatten_rect(lz, Vector2(CELL, CELL) * 0.49)
+static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid, stats: Dictionary, lot: Vector3, lz: Vector3, by_plane := false) -> void:
+	if not by_plane:
+		fg.terrain.flatten_rect(lz, Vector2(CELL, CELL) * 0.49)
 	var compound: Building = null
 	for n in world.get_tree().get_nodes_in_group("buildings"):
 		var b := n as Building
@@ -1255,7 +1266,7 @@ static func _place_hvt(world: Node3D, _rng: RandomNumberGenerator, fg: FireGrid,
 		var cx := -1.0 if lot.x > 0.0 else 1.0
 		var cz := -1.0 if lot.z > 0.0 else 1.0
 		world.add_child(AaTurret.create(lot + Vector3(cx * 3.6, 0, cz * 3.6)))
-	var pad := Helipad.create(lz)
+	var pad: Helipad = PlaneStand.create_stand(lz, stats["airfield"] as Airfield) if by_plane else Helipad.create(lz)
 	world.add_child(pad)
 	var hvt := Hvt.create(lot, compound, pad)
 	world.add_child(hvt)

@@ -191,8 +191,10 @@ func lift_off() -> void:
 # ---------------------------------------------------------------- motion
 
 func _physics_process(dt: float) -> void:
+	if passenger and is_instance_valid(passenger) and not is_destroyed:
+		passenger.global_position = global_position + Vector3(0, 1.3, 0)
 	if is_destroyed:
-		if not _boomed and (global_position.y < 1.6 or sleeping):
+		if not _boomed and (global_position.y < 1.6 or sleeping or (global_position.y < 12.0 and linear_velocity.length() < 0.6)):
 			_boom()
 		return
 	match state:
@@ -308,6 +310,9 @@ func _off_map(margin: float) -> bool:
 func _gone() -> void:
 	state = State.GONE
 	away.emit()
+	if passenger and is_instance_valid(passenger):
+		passenger.ride_escaped()
+		passenger = null
 	if airfield and airfield.has_method("plane_gone"):
 		airfield.call("plane_gone", self)
 	queue_free()
