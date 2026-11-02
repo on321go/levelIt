@@ -1,13 +1,18 @@
 class_name Terrain
 extends Node3D
-## Vertex-coloured heightmap ground. One ArrayMesh with 4 unique vertices per
-## quad (so colour and normal stay flat per facet) plus a HeightMapShape3D
-## collider, both rebuilt from `heights`. Heights sit at SUB× the fire-tile
-## resolution; colours are per quad. FireGrid owns one of these and paints it;
-## blasts dig craters into it. Edits mark quads dirty and are flushed once per
-## frame (mesh re-upload + collider map_data swap).
+## Vertex-coloured heightmap ground. One global height/colour dataset, drawn
+## as a grid of TILE_Q-quad tiles: each tile is its own ArrayMesh (4 unique
+## vertices per quad so colour and normal stay flat per facet) and its own
+## HeightMapShape3D under one shared StaticBody3D. Tiles share their edge
+## samples, so seams are continuous for free. Heights sit at SUB× the
+## fire-tile resolution; colours are per quad. FireGrid owns one of these and
+## paints it; blasts dig craters into it. Edits mark quads dirty and only the
+## tiles touched are re-uploaded / get a collider map_data swap, once per frame.
+## Tiling also lifts the Mobile 8-omni/8-spot cap from "the whole ground" to
+## "a 24 m tile".
 
 const SUB := 2                # height samples per fire tile edge
+const TILE_Q := 32            # quads per terrain tile edge (16 fire tiles = 24 m)
 const FLOOR := -1.9           # deepest any vertex goes (outer plane sits just below)
 const EDGE_DROP := -2.0       # terrain ramps down to this at the outer edge
 const DIP := 0.06             # base undulation inside the play area (dips only; flat facets make more read as noise)
@@ -24,16 +29,13 @@ var heights := PackedFloat32Array()
 var base := PackedFloat32Array()   # height before any crater, for depth caps
 var locked := PackedByteArray()    # 1 = flattened (lot/road): craters may dig here but never raise a rim
 var _qcol := PackedColorArray()
-var _verts := PackedVector3Array()
-var _norms := PackedVector3Array()
-var _cols := PackedColorArray()
-var _idx := PackedInt32Array()
-var body: StaticBody3D = null   # exclude from blast queries: a sphere vs heightfield returns one hit per triangle
-var _mesh: ArrayMesh
-var _shape: HeightMapShape3D
-var _dirty: Dictionary = {}
+var tn := 0                   # tiles per side
+var _tiles: Array[Dictionary] = []   # per tile: "v","n","c" arrays, "mesh": ArrayMesh, "shape": HeightMapShape3D
+var _idx := PackedInt32Array()       # index array shared by every tile (same layout)
+var body: StaticBody3D = null   # one body, one shape per tile; exclude it from blast queries (a sphere vs heightfield returns one hit per triangle)
+var _dirty: Dictionary = {}          # global quad index → true
 var _dirty_all := false
-var _shape_dirty := false
+var _shape_dirty: Dictionary = {}    # tile index → true
 
 
 func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
@@ -41,6 +43,8 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
 	tile = t
 	play_half = play
 	qn = n * SUB
+	assert(qn % TILE_Q == 0, "Terrain: quads per side must be a multiple of TILE_Q (FireGrid.tiles_for sizes it)")
+	tn = qn / TILE_Q
 	nv = qn + 1
 	q = t / float(SUB)
 	origin = Vector3(-qn * q * 0.5, 0.0, -qn * q * 0.5)
@@ -72,17 +76,14 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play: float) -> void:
 	base = heights.duplicate()
 
 
-## Builds mesh + collider from the current heights/colours. Call once after
-## the owner has painted its base colours.
+## Builds every tile's mesh + collider from the current heights/colours. Call
+## once after the owner has painted its base colours.
 func build() -> void:
-	var count := qn * qn
-	_verts.resize(count * 4)
-	_norms.resize(count * 4)
-	_cols.resize(count * 4)
+	var count := TILE_Q * TILE_Q
 	_idx.resize(count * 6)
-	for qi in count:
-		var v := qi * 4
-		var ii := qi * 6
+	for li in count:
+		var v := li * 4
+		var ii := li * 6
 		# Godot front faces wind clockwise (seen from above here: a, d, c / a, b, d).
 		_idx[ii] = v
 		_idx[ii + 1] = v + 3
@@ -90,91 +91,137 @@ func build() -> void:
 		_idx[ii + 3] = v
 		_idx[ii + 4] = v + 1
 		_idx[ii + 5] = v + 3
-		_write_quad(qi)
-
-	_mesh = ArrayMesh.new()
-	var mi := MeshInstance3D.new()
-	mi.name = "Mesh"
-	mi.mesh = _mesh
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.vertex_color_is_srgb = true  # palette colours are sRGB; without this the ground washes out
 	m.roughness = 1.0
 	m.metallic_specular = 0.0
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-
 	body = StaticBody3D.new()
 	body.name = "Body"
-	var cs := CollisionShape3D.new()
-	_shape = HeightMapShape3D.new()
-	_shape.map_width = _shape_n()
-	_shape.map_depth = _shape_n()
-	_shape.map_data = _shape_data()
-	cs.shape = _shape
-	# Height map cells are 1 unit; scale to quad size. The shape is centred on
-	# its node, so shift it to put sample (0, 0) on `origin` (padding included).
-	cs.scale = Vector3(q, 1.0, q)
-	var c := (_shape_n() - 1) * 0.5 * q
-	cs.position = Vector3(origin.x + c, 0.0, origin.z + c)
-	body.add_child(cs)
 	add_child(body)
+	_tiles.clear()
+	for ti in tn * tn:
+		var t := {}
+		var v := PackedVector3Array()
+		v.resize(count * 4)
+		var nn := PackedVector3Array()
+		nn.resize(count * 4)
+		var c := PackedColorArray()
+		c.resize(count * 4)
+		t["v"] = v
+		t["n"] = nn
+		t["c"] = c
+		var mesh := ArrayMesh.new()
+		t["mesh"] = mesh
+		var mi := MeshInstance3D.new()
+		mi.name = "Mesh%d" % ti
+		mi.mesh = mesh
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		var cs := CollisionShape3D.new()
+		var shape := HeightMapShape3D.new()
+		shape.map_width = _shape_n()
+		shape.map_depth = _shape_n()
+		cs.shape = shape
+		t["shape"] = shape
+		# Height map cells are 1 unit; scale to quad size. The shape is centred
+		# on its node, so shift it to put the tile's sample (0, 0) on the tile
+		# origin (padding included).
+		cs.scale = Vector3(q, 1.0, q)
+		var o := _tile_origin(ti)
+		var cc := (_shape_n() - 1) * 0.5 * q
+		cs.position = Vector3(o.x + cc, 0.0, o.z + cc)
+		body.add_child(cs)
+		_tiles.append(t)
+	for qi in qn * qn:
+		_write_quad(qi)
+	for ti in tn * tn:
+		_upload(ti)
+		(_tiles[ti]["shape"] as HeightMapShape3D).map_data = _shape_data(ti)
 	_dirty.clear()
-	_upload()
+	_shape_dirty.clear()
+
+
+func _tile_of_quad(qi: int) -> int:
+	var qx := qi % qn
+	@warning_ignore("integer_division")
+	var qz := qi / qn
+	@warning_ignore("integer_division")
+	return (qz / TILE_Q) * tn + qx / TILE_Q
+
+
+func _tile_origin(ti: int) -> Vector3:
+	var tx := ti % tn
+	@warning_ignore("integer_division")
+	var tz := ti / tn
+	return origin + Vector3(tx * TILE_Q * q, 0.0, tz * TILE_Q * q)
 
 
 func _process(_dt: float) -> void:
-	if _dirty_all or not _dirty.is_empty() or _shape_dirty:
+	if _dirty_all or not _dirty.is_empty() or not _shape_dirty.is_empty():
 		flush()
 
 
+## Rewrite the dirty quads, re-upload only the tiles they live in, and swap
+## collider data only on tiles whose heights moved.
 func flush() -> void:
-	if _mesh == null:
+	if _tiles.is_empty():
 		return
+	var up: Dictionary = {}
 	if _dirty_all:
 		for qi in qn * qn:
 			_write_quad(qi)
+		for ti in tn * tn:
+			up[ti] = true
 	else:
 		for qi: int in _dirty:
 			_write_quad(qi)
-	if _dirty_all or not _dirty.is_empty():
-		_upload()
-	if _shape_dirty and _shape:
-		_shape.map_data = _shape_data()
+			up[_tile_of_quad(qi)] = true
+	for ti: int in up:
+		_upload(ti)
+	for ti: int in _shape_dirty:
+		(_tiles[ti]["shape"] as HeightMapShape3D).map_data = _shape_data(ti)
 	_dirty.clear()
 	_dirty_all = false
-	_shape_dirty = false
+	_shape_dirty.clear()
 
 
-## Jolt wants an even sample count; nv is odd (quads + 1), so the collider
-## gets one duplicated row and column of padding.
+## Jolt wants an even sample count; a tile has TILE_Q + 1 samples (odd), so
+## each collider gets one duplicated row and column of padding.
 func _shape_n() -> int:
-	return nv + (nv % 2)
+	return TILE_Q + 1 + ((TILE_Q + 1) % 2)
 
 
-func _shape_data() -> PackedFloat32Array:
+func _shape_data(ti: int) -> PackedFloat32Array:
+	var tx := ti % tn
+	@warning_ignore("integer_division")
+	var tz := ti / tn
 	var w := _shape_n()
-	if w == nv:
-		return heights
+	var n := TILE_Q + 1
 	var out := PackedFloat32Array()
-	for hz in nv:
-		var row := heights.slice(hz * nv, hz * nv + nv)
-		row.append(row[nv - 1])
+	for hz in n:
+		var start := (tz * TILE_Q + hz) * nv + tx * TILE_Q
+		var row := heights.slice(start, start + n)
+		while row.size() < w:
+			row.append(row[n - 1])
 		out.append_array(row)
-	out.append_array(out.slice((nv - 1) * w, nv * w))
+	while out.size() < w * w:
+		out.append_array(out.slice((n - 1) * w, n * w))
 	return out
 
 
-func _upload() -> void:
+func _upload(ti: int) -> void:
+	var t := _tiles[ti]
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = _verts
-	arrays[Mesh.ARRAY_NORMAL] = _norms
-	arrays[Mesh.ARRAY_COLOR] = _cols
+	arrays[Mesh.ARRAY_VERTEX] = t["v"]
+	arrays[Mesh.ARRAY_NORMAL] = t["n"]
+	arrays[Mesh.ARRAY_COLOR] = t["c"]
 	arrays[Mesh.ARRAY_INDEX] = _idx
-	_mesh.clear_surfaces()
-	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mesh := t["mesh"] as ArrayMesh
+	mesh.clear_surfaces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 
 func _write_quad(qi: int) -> void:
@@ -189,15 +236,19 @@ func _write_quad(qi: int) -> void:
 	var c := Vector3(x0, heights[i00 + nv], z0 + q)
 	var d := Vector3(x0 + q, heights[i00 + nv + 1], z0 + q)
 	var n := (c - b).cross(d - a).normalized()
-	var v := qi * 4
-	_verts[v] = a
-	_verts[v + 1] = b
-	_verts[v + 2] = c
-	_verts[v + 3] = d
+	var t := _tiles[_tile_of_quad(qi)]
+	var v := ((qz % TILE_Q) * TILE_Q + (qx % TILE_Q)) * 4
+	var tv: PackedVector3Array = t["v"]
+	var tnn: PackedVector3Array = t["n"]
+	var tc: PackedColorArray = t["c"]
+	tv[v] = a
+	tv[v + 1] = b
+	tv[v + 2] = c
+	tv[v + 3] = d
 	var col := _qcol[qi]
 	for k in 4:
-		_norms[v + k] = n
-		_cols[v + k] = col
+		tnn[v + k] = n
+		tc[v + k] = col
 
 
 # ---------------------------------------------------------------- queries
@@ -224,16 +275,18 @@ func _quad_index_at(p: Vector3) -> int:
 
 
 func _mark_vertex(hx: int, hz: int) -> void:
-	# A height sample touches up to four quads.
-	for dz in [-1, 0]:
+	# A height sample touches up to four quads (and, on a seam, two to four tiles).
+	for dz: int in [-1, 0]:
 		var qz: int = hz + dz
 		if qz < 0 or qz >= qn:
 			continue
-		for dx in [-1, 0]:
+		for dx: int in [-1, 0]:
 			var qx: int = hx + dx
 			if qx < 0 or qx >= qn:
 				continue
-			_dirty[qz * qn + qx] = true
+			var qi := qz * qn + qx
+			_dirty[qi] = true
+			_shape_dirty[_tile_of_quad(qi)] = true
 
 
 # ---------------------------------------------------------------- painting
@@ -281,7 +334,6 @@ func flatten_rect(center: Vector3, half: Vector2, h: float = 0.0) -> void:
 			base[i] = h
 			locked[i] = 1
 			_mark_vertex(hx, hz)
-	_shape_dirty = true
 
 
 ## Dig a bowl of `depth` and radius `r` with a raised rim of `rim_h`, and
@@ -317,7 +369,6 @@ func crater(pos: Vector3, r: float, depth: float, rim_h: float) -> void:
 			var hi := maxf(heights[i], base[i] + (0.0 if locked[i] == 1 else rim_h * 1.4))
 			heights[i] = maxf(clampf(h, lo, hi), FLOOR)
 			_mark_vertex(hx, hz)
-	_shape_dirty = true
 
 	# Colour: char in the bowl, dirt on the rim, blended out past it.
 	var qx0 := clampi(int(floor((pos.x - reach - origin.x) / q)), 0, qn - 1)

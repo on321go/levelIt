@@ -12,11 +12,13 @@ signal ignited(pos: Vector3)
 const TICK := 0.4
 const SPREAD := 0.09
 const BURN_RATE := 0.1
-const PLAY_HALF := 42.0  # beyond this the terrain ramps down to the outer plane
+const PLAY_MARGIN := 2.0  # play_half = world/2 + this; beyond it the terrain ramps down to the outer plane
+const RAMP := 6.0         # metres of ramp outside the play area before the terrain edge
 const NEIGHBOURS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
 var size := 40
 var tile := 1.5
+var play_half := 42.0
 var origin := Vector3.ZERO
 var wind := Vector2(0.7, 0.3)
 var fuel := PackedFloat32Array()
@@ -32,10 +34,20 @@ var terrain: Terrain = null
 var _acc := 0.0
 
 
-func setup(n: int, t: float, rng: RandomNumberGenerator) -> void:
+## Fire tiles per side for a `world_size` m play area: play + ramp, rounded up
+## to whole terrain tiles (Terrain.TILE_Q quads = 16 fire tiles). 80 m → 64.
+static func tiles_for(world_size: float, t := 1.5) -> int:
+	@warning_ignore("integer_division")
+	var per := Terrain.TILE_Q / Terrain.SUB
+	var want := ceili((world_size + 2.0 * (PLAY_MARGIN + RAMP)) / t)
+	return ceili(float(want) / per) * per
+
+
+func setup(n: int, t: float, rng: RandomNumberGenerator, play := 42.0) -> void:
 	add_to_group("fire_grid")
 	size = n
 	tile = t
+	play_half = play
 	origin = Vector3(-n * t * 0.5, 0.0, -n * t * 0.5)
 	wind = Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized() * rng.randf_range(0.3, 0.9)
 	var count := n * n
@@ -57,7 +69,7 @@ func setup(n: int, t: float, rng: RandomNumberGenerator) -> void:
 	terrain = Terrain.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
-	terrain.setup(n, t, rng, PLAY_HALF)
+	terrain.setup(n, t, rng, play_half)
 
 	for i in count:
 		var x := i % n

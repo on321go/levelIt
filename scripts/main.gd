@@ -21,7 +21,7 @@ const GUNRUN_MAX := 30.0         # longer drags are cut here
 const GUNRUN_R := 1.5            # cannon hit radius (strip ≈ 3 m wide)
 var _gunrun_hits := 0
 
-const WORLD := 80.0
+const WORLD := 80.0     # one district; `world_size` is the live play-area size (districts × WORLD)
 const OUTER_Y := -2.05  # outer plane; Terrain.EDGE_DROP sits just above it
 const PITCH := 30.0
 const YAW := 45.0
@@ -56,6 +56,7 @@ var _outer_ground: StaticBody3D
 
 var rng := RandomNumberGenerator.new()
 var seed_value := 0
+var world_size := WORLD  # play-area side in metres for the current map (from the tier's `districts`)
 var buildings_total := 0
 var buildings_down := 0
 
@@ -215,6 +216,22 @@ func _smoke_test() -> void:
 	print("[smoke] bake: ", bs0["baked"], " of ", bs0["buildings"], " buildings baked, ", bs0["hidden"], "/", bs0["chunks"],
 			" chunks in bakes (", bs0["meshes"], " mesh instances replaced), ", bs0["verts"], " verts, lit surfaces ", bs0["lit"], ", bake took ", _bake_ms, " ms")
 	var t0 := Game.score
+	# Tiled terrain: seams continuous, and a crater touches only its tiles.
+	var ter := fire_grid.terrain
+	var seam_ok := true
+	for ti in ter.tn * ter.tn:
+		if ti % ter.tn == ter.tn - 1:
+			continue
+		var a := ter._shape_data(ti)
+		var b := ter._shape_data(ti + 1)
+		var w := ter._shape_n()
+		for hz in Terrain.TILE_Q + 1:
+			if not is_equal_approx(a[hz * w + Terrain.TILE_Q], b[hz * w]):
+				seam_ok = false
+	ter.flush()   # world gen's paint is still pending; measure the crater alone
+	fire_grid.crater(tgt + Vector3(4, 0, 0), 7.0)
+	print("[smoke] terrain: world ", world_size, " m, ", fire_grid.size, " fire tiles, ", ter.tn, "x", ter.tn, " terrain tiles, seams ok ", seam_ok,
+			", tomahawk crater dirties ", ter._dirty.size(), " quads in ", ter._shape_dirty.size(), " tiles")
 	await get_tree().create_timer(0.5).timeout
 	for n in get_tree().get_nodes_in_group("aa"):   # measure the payloads, not the map's AA
 		if n is AaTurret:
@@ -484,10 +501,15 @@ func _regenerate(new_seed: int) -> void:
 	fire_grid = FireGrid.new()
 	world.add_child(fire_grid)
 	fire_grid.fire_pool = fire_pool
-	fire_grid.setup(64, 1.5, rng)  # 96 m: 80 m play area + ramp to the outer plane
+	var m := Mission.tier(tier)
+	var districts := int(m.get("districts", 1))
+	if OS.has_environment("BIU_DISTRICTS"):   # headless: force the map size (1c will fill it)
+		districts = clampi(int(OS.get_environment("BIU_DISTRICTS")), 1, 4)
+	world_size = WORLD * districts
+	# 80 m → 64 tiles = 96 m: play area + ramp to the outer plane; tiled in 24 m terrain tiles.
+	fire_grid.setup(FireGrid.tiles_for(world_size), 1.5, rng, world_size * 0.5 + FireGrid.PLAY_MARGIN)
 	fire_grid.ignited.connect(_on_tile_ignited)
 
-	var m := Mission.tier(tier)
 	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, m)
 	buildings_total = int(stats["buildings"])
 	_bake_ms = int(stats.get("bake_ms", 0))
@@ -574,7 +596,7 @@ func _process(dt: float) -> void:
 	if title_mode:
 		# Slow drift over the map as the title backdrop.
 		_drift_t += dt
-		var lim := WORLD * 0.25
+		var lim := world_size * 0.25
 		cam_rig.position = Vector3(sin(_drift_t * 0.09) * lim, 0.0, cos(_drift_t * 0.07) * lim)
 		cam_size = 70.0
 	cam.size = lerpf(cam.size, cam_size, minf(dt * 10.0, 1.0))
@@ -728,7 +750,7 @@ func _pan(rel: Vector2) -> void:
 	fwd = fwd.normalized()
 	var move := (-rel.x * right + rel.y * fwd / sin(deg_to_rad(PITCH))) * upp
 	var p := cam_rig.position + move
-	var lim := WORLD * 0.6
+	var lim := world_size * 0.6
 	cam_rig.position = Vector3(clampf(p.x, -lim, lim), 0.0, clampf(p.z, -lim, lim))
 
 
@@ -957,7 +979,7 @@ func _edge_point_toward(p: Vector3) -> Vector3:
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
-	var edge := WORLD * 0.5 + 12.0
+	var edge := world_size * 0.5 + 12.0
 	return Vector3(p.x, 0.0, p.z) - fwd * edge + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6))
 
 
@@ -1117,7 +1139,7 @@ func _rover(p: Vector3) -> void:
 	if ROVER_ENTRY == "nearest":
 		# Nearest map edge to the tap: push the tap point out to the boundary
 		# along its dominant axis, then snap to the road grid there.
-		var half := WORLD * 0.5 + 4.0
+		var half := world_size * 0.5 + 4.0
 		entry = Vector3(signf(p.x) * half, 0.0, p.z) if absf(p.x) > absf(p.z) else Vector3(p.x, 0.0, signf(p.z) * half)
 	var start: Vector3 = roads.snap(entry)["pos"] if roads else entry
 	var near_tap: Vector3 = roads.snap(p)["pos"] if roads else p
@@ -1394,7 +1416,7 @@ func _sweep_scope(rdt: float) -> void:
 	# metre forward is foreshortened on screen; boost it so both axes feel equal.
 	var v := (right * push.x - fwd * push.y * 2.4) * SCOPE_SWEEP * rdt
 	_scope_centre += v
-	var lim := WORLD * 0.5
+	var lim := world_size * 0.5
 	_scope_centre.x = clampf(_scope_centre.x, -lim, lim)
 	_scope_centre.z = clampf(_scope_centre.z, -lim, lim)
 
