@@ -29,6 +29,7 @@ var state := State.PARKED
 var airfield: Node3D = null
 var stand := Vector3.INF       # the stand this plane owns (taken on arrival, freed on departure/death)
 var passenger: Hvt = null      # stage C: the HVT aboard
+var runway_z := 14.0           # the runway this movement uses (Airfield serialises per runway)
 var _wps: Array[Vector3] = []  # taxi waypoints
 var _vel := Vector3.ZERO
 var _speed := 0.0
@@ -261,7 +262,7 @@ func _physics_process(dt: float) -> void:
 			if _speed <= TAXI_SPEED:
 				_wps = []
 				if airfield and airfield.has_method("arrive_route_from") and stand != Vector3.INF:
-					_wps = airfield.call("arrive_route_from", global_position.x, stand.x)
+					_wps = airfield.call("arrive_route_from", global_position.x, stand.x, runway_z)
 				state = State.TAXI if not _wps.is_empty() else State.PARKED
 				if state == State.PARKED:
 					park_at(global_position, _heading)

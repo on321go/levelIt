@@ -538,7 +538,8 @@ func _smoke_airport() -> void:
 	print("[smoke] parked airliner hit: destroyed ", parked.is_destroyed, " boomed ", parked._boomed, " tokens ", tok0, "->", Game.tokens,
 			" crater under it ", fire_grid.height_at(pp) < -0.2)
 	# 3. Crater on the runway, then a departure rolls into it.
-	fire_grid.crater(Vector3(-10.0, 0, Airfield.RUNWAY_Z), 7.0)
+	for rz in af.runways:   # both runways: the departure picks either
+		fire_grid.crater(Vector3(-10.0, 0, rz), 7.0)
 	await get_tree().process_frame
 	var runner: Airliner = af.any_parked()
 	if runner == null:   # both HVTs are resolved by now: any parked jet will do

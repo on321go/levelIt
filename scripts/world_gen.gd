@@ -48,9 +48,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	if recipe == "airport":
 		# Airside (z > -14) is runway, taxiway and apron; landside gets one
 		# service road along the terminal row. No x-road: it would run trucks
-		# onto the runway.
+		# onto the runway. Big maps add a perimeter road along each long edge.
 		road_xs = []
 		road_zs = [-20.0]
+		if half >= 70.0:
+			road_zs.append(-(half - 10.0))
+			road_zs.append(half - 10.0)
 	else:
 		if rng.randf() < 0.7:
 			road_xs.append(20.0 if rng.randf() < 0.5 else -20.0)
@@ -84,10 +87,19 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var open_lots: Array[Vector3] = []
 	var atc_done := false
 	var fuel_farms := 0
+	var plant_cells: Array[Vector3] = []   # 2×2 cells taken by the power plant (big airport)
 	if recipe == "airport":
 		_airfield(world, rng, fg, stats, int(mission.get("planes", 4)), half)
 		for sx: float in [-1.0, 1.0]:   # ramp crews on the apron
 			squad_lots.append(Vector3(sx * 16.0, 0, Airfield.APRON_Z - 3.5))
+		if half >= 70.0:
+			var px := 50.0 if rng.randf() < 0.5 else -50.0
+			var pc := Vector3(px, 0, -50.0)
+			for dx: float in [-5.0, 5.0]:
+				for dz: float in [-5.0, 5.0]:
+					plant_cells.append(pc + Vector3(dx, 0, dz))
+			_power_plant(world, rng, fg, cover, pc, stats)
+			squad_lots.append(pc + Vector3(0, 0, 9.0))
 	for cell in cells:
 		var lot := _lot_center(Vector3(cell.x, 0, cell.y), road_xs, road_zs)
 		var r := rng.randf()
@@ -95,9 +107,20 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			"airport":
 				if lot.z > -14.0 and lot.z < 20.0:
 					continue   # airside: painted by _airfield
+				if half >= 70.0 and absf(lot.z - Airfield.RUNWAY2_Z) < 8.0:
+					continue   # second runway
+				var taken := false
+				for pcell in plant_cells:
+					if pcell.distance_to(Vector3(cell.x, 0, cell.y)) < 0.5:
+						taken = true
+				if taken:
+					continue
 				if absf(lot.x) > 40.0 or lot.z < -40.0 or lot.z >= 20.0:
-					# Outside the 80 m core (big maps): airfield fringe.
-					var kind := _fringe(world, rng, fg, cover, lot, stats)
+					# Outside the 80 m core (big maps): the border is industry and
+					# hangars along the perimeter roads, the rest airfield fringe.
+					var border := absf(lot.x) > half - 20.0 or absf(lot.z) > half - 20.0
+					var kind := _border(world, rng, fg, cover, lot, stats, house_lots) if border \
+							else _fringe(world, rng, fg, cover, lot, stats)
 					if kind == "revetment" and rng.randf() < 0.5:
 						squad_lots.append(lot)
 					elif kind == "open" and rng.randf() < 0.08 and depots < max_depots:
@@ -571,15 +594,14 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 	var af := Airfield.create(world, rng, parked, half)
 	stats["airfield"] = af
 	stats["barrels"] = int(stats["barrels"]) + af.planes.size()
-	fg.terrain.flatten_rect(Vector3(0, 0, 3.0), Vector2(half, 17.0))   # apron → runway band
+	var far_rz: float = af.runways[af.runways.size() - 1]
+	fg.terrain.flatten_rect(Vector3(0, 0, (Airfield.APRON_Z - 7.0 + far_rz + 7.0) * 0.5), Vector2(half, (far_rz + 7.0 - (Airfield.APRON_Z - 7.0)) * 0.5))
 	var grey := Palette.SIDEWALK.darkened(0.08)
 	fg.clear_fuel_rect(Vector3(0, 0, Airfield.APRON_Z), af.apron_half(), grey)
 	fg.clear_fuel_rect(Vector3(0, 0, Airfield.TAXI_Z), Vector2(half, Airfield.TAXI_W * 0.5), grey)
 	for lx in af.links:
-		fg.clear_fuel_rect(Vector3(lx, 0, (Airfield.TAXI_Z + Airfield.RUNWAY_Z) * 0.5),
-				Vector2(Airfield.TAXI_W * 0.5, (Airfield.RUNWAY_Z - Airfield.TAXI_Z) * 0.5), grey)
-	fg.clear_fuel_rect(Vector3(0, 0, Airfield.RUNWAY_Z), Vector2(half, Airfield.RUNWAY_W * 0.5), Palette.ASPHALT)
-	# Centreline dashes and threshold bars.
+		fg.clear_fuel_rect(Vector3(lx, 0, (Airfield.TAXI_Z + far_rz) * 0.5),
+				Vector2(Airfield.TAXI_W * 0.5, (far_rz - Airfield.TAXI_Z) * 0.5), grey)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var dash := BoxMesh.new()
@@ -587,37 +609,107 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 	dash.material = Palette.mat(Palette.FENCE)
 	mm.mesh = dash
 	var n := int(half * 2.0 / 6.0)
-	mm.instance_count = n + 12
-	for i in n:
-		mm.set_instance_transform(i, Transform3D(Basis(), Vector3(-half + (i + 0.5) * 6.0, 0.03, Airfield.RUNWAY_Z)))
-	for k in 12:   # six bars at each threshold
-		var sx := -1.0 if k < 6 else 1.0
-		var z := Airfield.RUNWAY_Z - 3.0 + (k % 6) * 1.2
-		mm.set_instance_transform(n + k, Transform3D(Basis().scaled(Vector3(1.6, 1.0, 1.5)), Vector3(sx * (half - 5.0), 0.03, z)))
+	mm.instance_count = (n + 12) * af.runways.size()
+	var k0 := 0
+	for rz in af.runways:
+		fg.clear_fuel_rect(Vector3(0, 0, rz), Vector2(half, Airfield.RUNWAY_W * 0.5), Palette.ASPHALT)
+		# Centreline dashes and threshold bars.
+		for i in n:
+			mm.set_instance_transform(k0 + i, Transform3D(Basis(), Vector3(-half + (i + 0.5) * 6.0, 0.03, rz)))
+		for k in 12:   # six bars at each threshold
+			var sx := -1.0 if k < 6 else 1.0
+			var z := rz - 3.0 + (k % 6) * 1.2
+			mm.set_instance_transform(k0 + n + k, Transform3D(Basis().scaled(Vector3(1.6, 1.0, 1.5)), Vector3(sx * (half - 5.0), 0.03, z)))
+		k0 += n + 12
+		# Edge lights: warm panes every 8 m, both edges (NightLights turns them on).
+		var t := -half + 4.0
+		while t < half - 2.0:
+			for sz: float in [-1.0, 1.0]:
+				var l := MeshInstance3D.new()
+				var lb := BoxMesh.new()
+				lb.size = Vector3(0.3, 0.3, 0.3)
+				l.mesh = lb
+				l.position = Vector3(t, 0.15, rz + sz * (Airfield.RUNWAY_W * 0.5 + 0.6))
+				l.material_override = Palette.mat(Palette.GLASS)
+				l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				world.add_child(l)
+				NightLights.tag_window(l, false, true)
+			t += 8.0
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	world.add_child(mmi)
-	# Edge lights: warm panes every 8 m, both edges (NightLights turns them on).
-	var t := -half + 4.0
-	while t < half - 2.0:
-		for sz: float in [-1.0, 1.0]:
-			var l := MeshInstance3D.new()
-			var lb := BoxMesh.new()
-			lb.size = Vector3(0.3, 0.3, 0.3)
-			l.mesh = lb
-			l.position = Vector3(t, 0.15, Airfield.RUNWAY_Z + sz * (Airfield.RUNWAY_W * 0.5 + 0.6))
-			l.material_override = Palette.mat(Palette.GLASS)
-			l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			world.add_child(l)
-			NightLights.tag_window(l, false, true)
-		t += 8.0
 	# Stand markings.
 	for x in af.stand_xs:
 		fg.terrain.paint_rect(Vector3(x, 0, Airfield.APRON_Z), Vector2(5.5, 5.0), Palette.ASPHALT)
 	# Apron AA: the planes are Hellfire targets, not free drone kills.
 	for sx: float in [-1.0, 1.0]:
 		world.add_child(AaTurret.create(Vector3(sx * (half - 6.0), 0, Airfield.APRON_Z + 4.0)))
+
+
+## The border of a big airport: hangars (some with AA), warehouses, factories
+## and fuel farms along the perimeter roads; the rest fringe.
+static func _border(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3,
+		stats: Dictionary, house_lots: Array[Vector3]) -> String:
+	var r := rng.randf()
+	if r < 0.18:
+		_structure(world, rng, fg, cover, lot, HANGAR, false, stats)
+		house_lots.append(lot)
+		if rng.randf() < 0.15:
+			world.add_child(AaTurret.create(lot + Vector3(CELL * 0.4, 0, CELL * 0.4)))
+		return "hangar"
+	if r < 0.28:
+		_structure(world, rng, fg, cover, lot, WAREHOUSE, false, stats)
+		house_lots.append(lot)
+		return "warehouse"
+	if r < 0.34:
+		_structure(world, rng, fg, cover, lot, FACTORY, false, stats)
+		house_lots.append(lot)
+		return "factory"
+	if r < 0.39:
+		_tank_farm(world, rng, fg, cover, lot, stats)
+		return "fuel"
+	return _fringe(world, rng, fg, cover, lot, stats)
+
+
+## Power plant: a 20 × 20 m set piece built for one chain reaction — turbine
+## hall (factory), a cooling tower that collapses as a building, two silos and
+## a 3×3 transformer yard of oversized barrels. Hit anything and it all goes.
+static func _power_plant(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, c: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(c, Vector2(CELL, CELL) * 0.99)
+	fg.clear_fuel_rect(c, Vector2(CELL, CELL) * 0.96, Palette.SIDEWALK.darkened(0.05))
+	# Turbine hall: a factory in the NW quarter.
+	_structure(world, rng, fg, cover, c + Vector3(-5.0, 0, 5.0), FACTORY, false, stats)
+	# Cooling tower: a ring of 10 tall curved-ish wall chunks + a lip. NE quarter.
+	var b := Building.new()
+	b.position = c + Vector3(5.0, 0, 5.0)
+	b.half_extents = Vector2(3.6, 3.6)
+	world.add_child(b)
+	b.add_to_group("buildings")
+	var n := 10
+	var rad := 3.2
+	var th := 9.0
+	var tc := Color("C8C2B4")
+	for i in n:
+		var a := i * TAU / n
+		var seg := _chunk(b, Chunk.Kind.PILLAR, 0, Vector3(2.1, th, 0.4), Vector3(cos(a) * rad, th * 0.5, sin(a) * rad), tc, 4.0, 1.3)
+		seg.rotation.y = -a + PI * 0.5
+	_chunk(b, Chunk.Kind.ROOF, 0, Vector3(rad * 2.0 + 0.8, 0.5, rad * 2.0 + 0.8), Vector3(0, th + 0.25, 0), tc.darkened(0.15), 6.0, 1.2)
+	stats["buildings"] = int(stats["buildings"]) + 1
+	# Silos: SW quarter.
+	for sx: float in [-1.0, 1.0]:
+		world.add_child(Barrel.create(c + Vector3(-5.0 + sx * 2.2, 0, -5.0), 2.6))
+		stats["barrels"] = int(stats["barrels"]) + 1
+	# Transformer yard: 3×3 oversized barrels behind a fence. SE quarter.
+	for i in 3:
+		for j in 3:
+			world.add_child(Barrel.create(c + Vector3(5.0 + (i - 1) * 2.4, 0, -5.0 + (j - 1) * 2.4), 1.4))
+			stats["barrels"] = int(stats["barrels"]) + 1
+	_fence(world, c + Vector3(5.0, 0, -5.0), 4.4)
+	# A stack on the hall.
+	_prop(world, Vector3(1.2, 7.0, 1.2), c + Vector3(-8.0, 3.5, 8.0), Palette.SCORCH, 3.0, 1.0, false)
+	# One AA turret: it's the kind of place that has one.
+	world.add_child(AaTurret.create(c + Vector3(0, 0, 0)))
 
 
 ## Airfield fringe (the open ground of a big airport map): fields, the odd

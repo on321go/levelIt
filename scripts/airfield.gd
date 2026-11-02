@@ -11,6 +11,7 @@ extends Node3D
 signal detonated(pos: Vector3, radius: float, power: float)
 
 const RUNWAY_Z := 14.0
+const RUNWAY2_Z := 50.0     # second, parallel runway on big maps (half ≥ 70)
 const RUNWAY_W := 10.0
 const TAXI_Z := 2.0
 const TAXI_W := 5.0
@@ -23,7 +24,8 @@ const CRUISE_T := Vector2(18.0, 32.0)
 const MAX_PLANES := 7                    # parked + moving, flyovers excluded
 
 var half := 40.0
-var links: Array[float] = []             # connector x positions (runway ↔ taxiway)
+var runways: Array[float] = [RUNWAY_Z]   # runway centrelines (z); traffic picks one per movement
+var links: Array[float] = []             # connector x positions (taxiway ↔ runways)
 var stand_xs: Array[float] = []
 var planes: Array[Airliner] = []
 var reserved: Array[float] = []          # the HVTs' stands (jet parked; traffic never touches them)
@@ -41,6 +43,8 @@ static func create(world: Node3D, rng: RandomNumberGenerator, parked: int, world
 	a.name = "Airfield"
 	a._rng.seed = rng.randi()
 	a.half = world_half
+	if world_half >= 70.0:
+		a.runways.append(RUNWAY2_Z)
 	a.add_to_group("barrels")
 	a.add_to_group("airfield")
 	world.add_child(a)
@@ -149,21 +153,40 @@ func plane_at(pos: Vector3) -> Airliner:
 	return null
 
 
-## Taxi route from a stand out to the runway threshold (west end, roll east).
-func depart_route(from_x: float) -> Array[Vector3]:
+## Taxi route from a stand out to a runway's threshold (west end, roll east).
+func depart_route(from_x: float, rz: float = RUNWAY_Z) -> Array[Vector3]:
 	var lx := links[0]
-	return [Vector3(from_x, 0, TAXI_Z), Vector3(lx, 0, TAXI_Z), Vector3(lx, 0, RUNWAY_Z), Vector3(-half + 6.0, 0, RUNWAY_Z)]
+	return [Vector3(from_x, 0, TAXI_Z), Vector3(lx, 0, TAXI_Z), Vector3(lx, 0, rz), Vector3(-half + 6.0, 0, rz)]
 
 
-## Taxi route from wherever a landing stopped rolling (x) to a stand: the next
-## connector east, down to the taxiway, along, and in.
-func arrive_route_from(x: float, to_x: float) -> Array[Vector3]:
+## Taxi route from wherever a landing stopped rolling (x, on runway rz) to a
+## stand: the next connector east, down to the taxiway, along, and in.
+func arrive_route_from(x: float, to_x: float, rz: float = RUNWAY_Z) -> Array[Vector3]:
 	var lx := links[links.size() - 1]
 	for l in links:
 		if l >= x + 4.0:
 			lx = l
 			break
-	return [Vector3(lx, 0, RUNWAY_Z), Vector3(lx, 0, TAXI_Z), Vector3(to_x, 0, TAXI_Z), stand_pos(to_x)]
+	return [Vector3(lx, 0, rz), Vector3(lx, 0, TAXI_Z), Vector3(to_x, 0, TAXI_Z), stand_pos(to_x)]
+
+
+func _busy(rz: float) -> bool:
+	for p in planes:
+		if is_instance_valid(p) and p.state != Airliner.State.PARKED and p.state != Airliner.State.CRUISE \
+				and p.state != Airliner.State.GONE and is_equal_approx(p.runway_z, rz):
+			return true
+	return false
+
+
+## A runway with nothing moving on it (or INF).
+func _free_runway() -> float:
+	var rs: Array[float] = []
+	rs.assign(runways)
+	rs.shuffle()
+	for rz in rs:
+		if not _busy(rz):
+			return rz
+	return INF
 
 
 ## `force`: a reserved (HVT) jet leaves only when its stand sends it.
@@ -175,7 +198,11 @@ func depart_plane(p: Airliner, force := false) -> void:
 	for x: float in _stands_taken.keys():
 		if _stands_taken[x] == p:
 			_stands_taken.erase(x)
-	p.depart(depart_route(p.global_position.x), Vector3(1, 0, 0))
+	var rz := _free_runway()
+	if rz == INF:
+		rz = runways[0]   # an HVT jet goes anyway
+	p.runway_z = rz
+	p.depart(depart_route(p.global_position.x, rz), Vector3(1, 0, 0))
 
 
 func plane_gone(p: Airliner) -> void:
@@ -203,7 +230,7 @@ func _process(dt: float) -> void:
 	_cruise_t -= dt
 	if _depart_t <= 0.0:
 		_depart_t = _rng.randf_range(DEPART_T.x, DEPART_T.y)
-		if _moving() == 0:
+		if _free_runway() != INF:
 			var parked: Array[Airliner] = []
 			for p in planes:
 				if is_instance_valid(p) and p.state == Airliner.State.PARKED and p.passenger == null \
@@ -214,10 +241,12 @@ func _process(dt: float) -> void:
 	if _arrive_t <= 0.0:
 		_arrive_t = _rng.randf_range(ARRIVE_T.x, ARRIVE_T.y)
 		var x := free_stand()
-		if x != INF and _moving() == 0 and planes.size() < MAX_PLANES:
+		var rz := _free_runway()
+		if x != INF and rz != INF and planes.size() < MAX_PLANES:
 			var p := _new_plane()
 			_stands_taken[x] = p
-			p.arrive(Vector3(-half - 70.0, Airliner.CRUISE_H, RUNWAY_Z), Vector3(-half + 8.0, 0, RUNWAY_Z), Vector3(1, 0, 0), stand_pos(x))
+			p.runway_z = rz
+			p.arrive(Vector3(-half - 70.0, Airliner.CRUISE_H, rz), Vector3(-half + 8.0, 0, rz), Vector3(1, 0, 0), stand_pos(x))
 	if _cruise_t <= 0.0:
 		_cruise_t = _rng.randf_range(CRUISE_T.x, CRUISE_T.y)
 		var z := _rng.randf_range(-half * 0.7, half * 0.7)
