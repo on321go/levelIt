@@ -55,8 +55,10 @@ const TIERS: Array[Dictionary] = [
 		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
 	},
 	{
-		"name": "MILITARY BASE", "recipe": "military",
-		"hvt_count": 3, "bases": 4, "depots": 3, "gunship": true, "apc": true,
+		# `size` 2 (Joey, 2026-11-02): the walled base is the 80 m core; the
+		# approaches are long roads out to a ring road with checkpoints and mini sites.
+		"name": "MILITARY BASE", "recipe": "military", "size": 2,
+		"hvt_count": 3, "bases": 3, "depots": 4, "gunship": true, "apc": true,
 		"hesco": true, "tank": true,
 	},
 	{

@@ -41,6 +41,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var squad_lots: Array[Vector3] = []
 	var house_lots: Array[Vector3] = []
 	var compound_lots: Array[Vector3] = []   # preferred compounds (Military Base HQ bunkers)
+	var post_lots: Array[Vector3] = []       # checkpoint posts (big base): 3-man squads
 
 	var recipe: String = mission.get("recipe", "suburbs")
 	var road_xs: Array[float] = [0.0]
@@ -62,6 +63,11 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			road_xs.append(20.0 if rng.randf() < 0.5 else -20.0)
 		if rng.randf() < 0.7:
 			road_zs.append(20.0 if rng.randf() < 0.5 else -20.0)
+		if recipe == "military" and half >= 70.0:
+			# Big base: the core roads run out to a ring road with checkpoints.
+			for s: float in [-1.0, 1.0]:
+				road_xs.append(s * (half - 10.0))
+				road_zs.append(s * (half - 10.0))
 	for rx in road_xs:
 		_road(world, fg, Vector3(rx, 0, 0), Vector3(ROAD_W, 0, world_size), true)
 	for rz in road_zs:
@@ -69,7 +75,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	# Reach 30 keeps truck routes in view on the standard map; a big map's roads are the map.
 	var roads := RoadNet.new(road_xs, road_zs, (half - 6.0) if world_size > WORLD_STD + 1.0 else minf(half - 6.0, 30.0))
 	stats["roads"] = roads
-	_lamps(world, roads, half)
+	# Big military base: lamps light the walled core only (the approaches are dark).
+	_lamps(world, roads, 44.0 if (recipe == "military" and half >= 70.0) else half, recipe == "military" and half >= 70.0)
 
 	var cells: Array[Vector2] = []
 	var c := -half + CELL * 0.5
@@ -199,6 +206,17 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			"military":
 				# Barracks (bases), hangars (AA, fuel), HQ bunkers (the hardened
 				# compounds), watchtowers, depots with AA, gravel yards.
+				if half >= 70.0 and (absf(lot.x) > 40.0 or absf(lot.z) > 40.0):
+					# Big base: outside the walled core it's the approaches — mini
+					# sites along the long roads, scrub between.
+					var kind := _mil_site(world, rng, fg, cover, lot, stats, depots < max_depots)
+					if kind in ["tower", "depot"]:
+						squad_lots.append(lot)
+						if kind == "depot":
+							depots += 1
+					elif kind == "barracks":
+						house_lots.append(lot)
+					continue
 				if r < 0.26:
 					_structure(world, rng, fg, cover, lot, BARRACKS, not station_done, stats)
 					if station_done:
@@ -370,7 +388,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	if n_pipes > 0:
 		_pipelines(world, roads, n_pipes, stats)
 	if bool(mission.get("hesco", false)):
-		_hesco(world, cover, roads)
+		_hesco(world, cover, roads, 44.0 if half >= 70.0 else INF)   # big base: HESCO lines the core only
+	if recipe == "military" and half >= 70.0:
+		_checkpoints(world, rng, fg, cover, roads, half, stats, post_lots)
+		for lot in post_lots:
+			var sq := Squad.create(world, cover, lot, 3, _nearest(lot, compounds))
+			stats["soldiers"] = int(stats["soldiers"]) + sq.members.size()
 	if bool(mission.get("tank", false)) and not compounds.is_empty():
 		# One tank, parked on the road by the first HQ: mobile AA, and the HVT's
 		# armoured ride out if the heli goes down.
@@ -453,15 +476,19 @@ static func _watchtower(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid,
 
 ## HESCO barriers along both edges of every road (gaps at the crossings): the
 ## base is walled in, and the walls are cover for whoever stands behind them.
-static func _hesco(world: Node3D, cover: CoverRegistry, roads: RoadNet) -> void:
+## `extent`: how far from the centre the walls run (big base: the core only,
+## and only the core roads — the ring road gets checkpoints instead).
+static func _hesco(world: Node3D, cover: CoverRegistry, roads: RoadNet, extent := INF) -> void:
 	var off := ROAD_W * 0.5 + 0.9
-	var r := roads.reach + 4.0
+	var r := minf(roads.reach + 4.0, extent)
 	var seg := 2.0
 	var lines: Array[Array] = []
 	for rx in roads.xs:
-		lines.append([true, rx])
+		if absf(rx) < extent:
+			lines.append([true, rx])
 	for rz in roads.zs:
-		lines.append([false, rz])
+		if absf(rz) < extent:
+			lines.append([false, rz])
 	for ln in lines:
 		var x_road: bool = ln[0]
 		var line: float = ln[1]
@@ -786,6 +813,111 @@ static func _flare(world: Node3D, pos: Vector3) -> void:
 		f.position = Vector3(0, 4.9, 0)
 
 
+## Checkpoints on the big base's ring road (every ~40 m, not at the corners)
+## and where each core road leaves the walls: sandbag walls either side, a
+## barrier arm, a guard hut, HESCO, a 4-man post, sometimes AA.
+static func _checkpoints(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, roads: RoadNet,
+		half: float, stats: Dictionary, squad_lots: Array[Vector3]) -> void:
+	var ring := half - 10.0
+	var pts: Array[Array] = []   # [pos, along_x]
+	for rx in roads.xs:
+		if absf(rx) < 1.0:    # the main road's exits from the walls (the ±20 roads leave unguarded)
+			for s: float in [-1.0, 1.0]:
+				pts.append([Vector3(rx, 0, s * 48.0), false])
+		elif absf(rx) < 40.0:
+			continue
+		else:                 # ring road (x = ±ring): one post per side, off the crossings
+			pts.append([Vector3(rx, 0, signf(rx) * 30.0), false])
+	for rz in roads.zs:
+		if absf(rz) < 1.0:
+			for s: float in [-1.0, 1.0]:
+				pts.append([Vector3(s * 48.0, 0, rz), true])
+		elif absf(rz) < 40.0:
+			continue
+		else:
+			pts.append([Vector3(-signf(rz) * 30.0, 0, rz), true])
+	for e in pts:
+		var p: Vector3 = e[0]
+		var along_x: bool = e[1]
+		_checkpoint(world, rng, fg, cover, p, along_x, stats)
+		squad_lots.append(p + (Vector3(0, 0, 4.5) if along_x else Vector3(4.5, 0, 0)))
+
+
+static func _checkpoint(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, p: Vector3, along_x: bool, stats: Dictionary) -> void:
+	var across := Vector3(0, 0, 1) if along_x else Vector3(1, 0, 0)   # perpendicular to the road
+	var along := Vector3(1, 0, 0) if along_x else Vector3(0, 0, 1)
+	var off := ROAD_W * 0.5 + 1.0
+	fg.terrain.flatten_rect(p, Vector2(6.0, 6.0))
+	fg.clear_fuel_rect(p, Vector2(5.5, 5.5), Palette.DIRT)
+	for s: float in [-1.0, 1.0]:
+		var w := p + across * (s * off) + Vector3(0, 0.3, 0)
+		var bag := _prop(world, Vector3(3.0, 0.6, 0.6) if along_x else Vector3(0.6, 0.6, 3.0), w, Palette.SANDBAG, 2.5, 1.0, false)
+		cover.add(w + across * (s * 0.9) + Vector3(0, -0.3, 0), bag)
+		var hesco := p + across * (s * (off + 1.6)) + along * 3.2 + Vector3(0, 0.45, 0)
+		var box := _prop(world, Vector3(2.0, 0.9, 0.9) if along_x else Vector3(0.9, 0.9, 2.0), hesco, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
+		cover.add(hesco + across * (s * 0.9) + Vector3(0, -0.45, 0), box)
+	# Barrier arm across half the road, striped by two props.
+	var arm := p + across * 1.0 + Vector3(0, 0.9, 0)
+	_prop(world, Vector3(0.12, 0.12, 2.4) if along_x else Vector3(2.4, 0.12, 0.12), arm, Palette.BARREL, 0.5, 0.3, false)
+	_prop(world, Vector3(0.2, 0.9, 0.2), p + across * (off - 0.3) + Vector3(0, 0.45, 0), Palette.FENCE, 0.8, 0.4, false)
+	# Guard hut on the near side, a fuel drum behind it.
+	var hut := p + across * (off + 1.2) - along * 2.4 + Vector3(0, 1.1, 0)
+	_prop(world, Vector3(2.2, 2.2, 2.2), hut, Palette.ARMY_PANTS, 4.0, 0.9, true)
+	if rng.randf() < 0.6:
+		world.add_child(Barrel.create(p + across * (off + 2.6) - along * 4.2))
+		stats["barrels"] = int(stats["barrels"]) + 1
+	if rng.randf() < 0.3:
+		world.add_child(AaTurret.create(p + across * (-(off + 3.5)) + along * 3.0))
+
+
+## A mini site on the big base's approaches.
+static func _mil_site(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3, stats: Dictionary, want_depot: bool) -> String:
+	var r := rng.randf()
+	if r < 0.015:
+		_watchtower(world, rng, fg, cover, lot, stats)
+		return "tower"
+	if r < 0.05 and want_depot:
+		_depot(world, rng, fg, cover, lot, stats, true)
+		return "depot"
+	if r < 0.08:
+		_tank_farm(world, rng, fg, cover, lot, stats)
+		return "fuel"
+	if r < 0.12:
+		_structure(world, rng, fg, cover, lot, BARRACKS, false, stats)
+		return "barracks"
+	if r < 0.16:
+		# Ammo dump: a dirt pit of barrels inside a sandbag ring.
+		fg.terrain.flatten_rect(lot, Vector2(CELL, CELL) * 0.49)
+		fg.clear_fuel_rect(lot, Vector2(CELL, CELL) * 0.46, Palette.DIRT)
+		for i in 6:
+			world.add_child(Barrel.create(lot + Vector3((i % 3 - 1) * 1.6, 0, (i / 3 - 0.5) * 1.8), 1.1))
+			stats["barrels"] = int(stats["barrels"]) + 1
+		for k in 6:
+			var a := k * TAU / 6.0
+			var p := lot + Vector3(cos(a), 0.25, sin(a)) * 3.4
+			var bag := _prop(world, Vector3(2.4, 0.5, 0.55), p, Palette.SANDBAG, 2.0, 0.9, false, -a)
+			cover.add(lot + Vector3(cos(a), 0, sin(a)) * 2.6, bag)
+		return "ammo"
+	if r < 0.19:
+		fg.terrain.flatten_rect(lot, Vector2(4.0, 4.0))
+		var mast := _prop(world, Vector3(0.35, 7.0, 0.35), lot + Vector3(0, 3.5, 0), Palette.SCORCH, 3.0, 0.8, false)
+		var dish := MeshInstance3D.new()
+		var dm := BoxMesh.new()
+		dm.size = Vector3(3.0, 1.6, 0.2)
+		dish.mesh = dm
+		dish.position = Vector3(0, 3.2, 0.3)
+		dish.material_override = Palette.mat(Palette.FENCE)
+		mast.add_child(dish)
+		return "radar"
+	if r < 0.55:
+		fg.terrain.paint_rect(lot + Vector3(rng.randf_range(-1.5, 1.5), 0, rng.randf_range(-1.5, 1.5)),
+				Vector2(rng.randf_range(3.0, 4.8), rng.randf_range(3.0, 4.8)), Palette.DIRT.lerp(Palette.LAND, 0.45))
+		if rng.randf() < 0.3:
+			_tree(world, rng, fg, lot + Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(-3.0, 3.0)))
+		return "scrub"
+	return "open"
+
+
 ## The border of a big airport: hangars (some with AA), warehouses, factories
 ## and fuel farms along the perimeter roads; the rest fringe.
 static func _border(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, lot: Vector3,
@@ -891,12 +1023,14 @@ static func _fringe(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cov
 const LAMP_STEP := 12.0
 const LAMP_OFF := ROAD_W * 0.5 + 0.45   # kerb side; inside the Military Base HESCO line
 
-static func _lamps(world: Node3D, roads: RoadNet, half: float) -> void:
+static func _lamps(world: Node3D, roads: RoadNet, half: float, core_only := false) -> void:
 	var lines: Array[Array] = []
 	for rx in roads.xs:
-		lines.append([true, rx])
+		if not core_only or absf(rx) < half:
+			lines.append([true, rx])
 	for rz in roads.zs:
-		lines.append([false, rz])
+		if not core_only or absf(rz) < half:
+			lines.append([false, rz])
 	for ln in lines:
 		var x_road: bool = ln[0]
 		var line: float = ln[1]
