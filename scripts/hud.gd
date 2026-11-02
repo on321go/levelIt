@@ -390,11 +390,13 @@ func set_hvts(killed: int, escaped: int, total: int) -> void:
 var _daily_on := false
 var _tier_name := ""
 
-func set_seed(s: int, mission := "", tier := 1, daily_date := "") -> void:
+func set_seed(s: int, mission := "", tier := 1, daily_date := "", sector := 0) -> void:
 	_daily_on = daily_date != ""
 	_tier_name = mission
 	if _daily_on:
 		_seed.text = "DAILY %s · %s" % [daily_date.substr(5), mission]
+	elif sector > 0:
+		_seed.text = "SECTOR %d · %s · seed %d" % [sector, mission, s]
 	elif tier <= 0:
 		_seed.text = "%s · seed %d" % [mission, s]
 	else:
@@ -707,11 +709,24 @@ func set_mission_score(n: int) -> void:
 	_locked.text = "MISSION  %s" % _fmt(n)
 
 
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false, total_score := 0) -> void:
+## `journey`: "" (daily / tutorial), "next" (sector cleared, more to come),
+## "done" (last sector cleared) or "over" (a target got away — the run ends).
+## On a journey `score` is the run total and `sector_score` this sector's share.
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false, total_score := 0, journey := "", sector := 0, sector_score := -1) -> void:
 	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
+	if journey == "next":
+		_btn_next.text = "MOVE OUT: %s" % next_name
+	elif journey != "":
+		_btn_next.text = "NEW JOURNEY"
 	_btn_continue.visible = false
 	if levelled:
 		_result_title.text = "MAP LEVELLED"
+	elif journey == "next":
+		_result_title.text = "SECTOR %d CLEARED" % sector
+	elif journey == "done":
+		_result_title.text = "JOURNEY COMPLETE"
+	elif journey == "over":
+		_result_title.text = "JOURNEY OVER" if killed == 0 else "JOURNEY OVER  ·  %d/%d" % [killed, total]
 	elif success:
 		_result_title.text = "TARGET ELIMINATED" if total == 1 else "ALL TARGETS ELIMINATED"
 	elif killed == 0:
@@ -719,7 +734,10 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 	else:
 		_result_title.text = "TARGETS %d/%d" % [killed, total]
 	_result_title.add_theme_color_override("font_color", Color("E8C246") if levelled else (Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A"))))
-	_result_body.text = "MISSION SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
+	if journey != "":
+		_result_body.text = "SECTOR SCORE  %s\nRUN TOTAL  %s\nWRECKED  %d%%" % [_fmt(sector_score), _fmt(score), int(round(wreck * 100.0))]
+	else:
+		_result_body.text = "MISSION SCORE  %s\nWRECKED  %d%%" % [_fmt(score), int(round(wreck * 100.0))]
 	if total_score > score:
 		_result_body.text += "\nTOTAL BANKED  %s" % _fmt(total_score)
 	if total > 1:

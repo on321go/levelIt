@@ -79,6 +79,14 @@ var tier := Mission.first_real()  # index into Mission.TIERS; NEXT MAP after a w
 var _bake_ms := 0   # last map's merged-mesh bake time (perf readout for the smoke test)
 var _hints_shown: Array[String] = []
 var daily := false               # today's shared seed; best score kept per date
+# Journey: PLAY is one run through the tiers — each sector its own 80 m map,
+# score/tokens/boosts carried across, a travel beat between them. A target
+# escaping ends the run (JOURNEY_ENDS_ON_ESCAPE off = move out anyway).
+const JOURNEY_ENDS_ON_ESCAPE := true
+var journey := false             # this run is a journey (not a daily, not a tutorial)
+var sector := 1                  # 1-based sector count within the run
+var sector_base := 0             # Game.score when this sector started; sector score = mission_score - this
+var _travelling := false         # camera is between sectors: input off
 var _last_success := false
 var hvt_killed := 0
 var hvt_escaped := 0
@@ -195,7 +203,7 @@ func _ready() -> void:
 	hud.set_weapon(weapon)
 	if OS.has_environment("BIU_TIER"):   # headless: pick a tier (index into Mission.TIERS)
 		tier = clampi(int(OS.get_environment("BIU_TIER")), 0, Mission.count() - 1)
-	_regenerate(randi())
+	_regenerate(int(OS.get_environment("BIU_SEED")) if OS.has_environment("BIU_SEED") else randi())
 	hud.show_title(true)
 	if OS.has_environment("BIU_SMOKE"):
 		_smoke_test()
@@ -290,6 +298,11 @@ func _smoke_test() -> void:
 	explode(tgt + Vector3(0, 0.5, 0), 7.0, 1.0)
 	await get_tree().create_timer(1.0).timeout
 	var bs1 := _bake_stats()
+	var loose := 0
+	for c in get_tree().get_nodes_in_group("chunks"):
+		if (c as Chunk).released:
+			loose += 1
+	print("[smoke] tomahawk at ", tgt, ": released chunks ", loose, " score ", Game.score - t0)
 	print("[smoke] bake after tomahawk: collapsed ", buildings_down - down0, ", ", bs1["baked"], " baked, ", bs1["hidden"], "/", bs1["chunks"],
 			" chunks in bakes, collapsed-but-still-baked ", bs1["stale"], ", released-but-hidden ", bs1["released_hidden"])
 	var g := GunRun.launch(self, tgt + Vector3(-14, 0, 10), tgt + Vector3(14, 0, 10))
@@ -343,6 +356,21 @@ func _smoke_test() -> void:
 		b = b.filter(func(e: Dictionary) -> bool: return int(e["id"]) != Game.run_id)
 		Game._save.set_value("boards", k, b)
 	Game._save.set_value("garage", "bank", bank0)   # dev save: undo the bank
+	Game._save.save(Game.SAVE_PATH)
+	# Journey: MOVE OUT carries the run into the next sector behind a travel beat.
+	var j_tier := tier
+	var j_score := Game.score
+	var j_tokens := Game.tokens
+	var j_bank := Game.bank()
+	var j_mode := _journey_mode()
+	_on_next_map()
+	await get_tree().create_timer(0.3).timeout
+	var mid_travel := _travelling
+	await get_tree().create_timer(2.6).timeout
+	print("[smoke] journey: mode '", j_mode, "' tier ", j_tier, "->", tier, " sector ", sector, " score ", j_score, "->", Game.score,
+			" tokens ", j_tokens, "->", Game.tokens, " travelling ", mid_travel, "->", _travelling, " label '", hud._seed.text.substr(0, 20),
+			"' settled ", _settled, " base ", sector_base, " banked on exit ", Game.bank() - j_bank)
+	Game._save.set_value("garage", "bank", bank0)
 	Game._save.save(Game.SAVE_PATH)
 	hud.pause_requested.emit(true)
 	var paused := get_tree().paused
@@ -488,10 +516,20 @@ func _setup_ground() -> void:
 	add_child(ground)
 
 
-func _regenerate(new_seed: int) -> void:
+## `keep_run`: the next sector of a journey — the run (score, tokens, boosts,
+## bank ledger) carries over; otherwise a fresh run.
+func _regenerate(new_seed: int, keep_run := false) -> void:
 	if world:
 		world.free()
-	Game.reset()
+	if keep_run:
+		Game.next_sector()
+		sector += 1
+	else:
+		Game.reset()
+		sector = 1
+		_settled = 0
+	sector_base = Game.score
+	journey = not daily and not Mission.is_tutorial(tier)
 	seed_value = new_seed
 	rng.seed = new_seed
 	world = Node3D.new()
@@ -532,7 +570,6 @@ func _regenerate(new_seed: int) -> void:
 		h.killed.connect(_on_hvt_killed)
 	hud.set_hvts(0, 0, hvts.size())
 	_mission_over = false
-	_settled = 0
 	mission_score = 0
 	hud.set_mission_score(0)
 	hud.set_continue("")
@@ -540,7 +577,8 @@ func _regenerate(new_seed: int) -> void:
 	if sniper_active:
 		_exit_sniper()
 	_end_bullet_time()
-	hud.set_seed(seed_value, String(m["name"]), 0 if Mission.is_tutorial(tier) else tier - Mission.first_real() + 1, Game.daily_date() if daily else "")
+	hud.set_seed(seed_value, String(m["name"]), 0 if Mission.is_tutorial(tier) else tier - Mission.first_real() + 1,
+			Game.daily_date() if daily else "", sector if journey else 0)
 	_hints_shown.clear()
 	hud.set_hint("")
 	if m.has("weapon"):
@@ -662,6 +700,8 @@ func _update_sun() -> void:
 # ---------------------------------------------------------------- input
 
 func _unhandled_input(e: InputEvent) -> void:
+	if _travelling:
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			_touches[e.index] = e.position
@@ -776,15 +816,52 @@ func _on_new_map() -> void:
 	_regenerate(randi())
 
 
-## Result panel: a win climbs the ladder, a loss replays the tier. A daily is
-## one map: NEXT drops back to the ladder.
+## Result panel / continue button. Journey: a cleared sector moves out to the
+## next tier with the run intact; a finished or lost journey starts a new one
+## from the first real tier. Daily: one map, NEXT drops back to the ladder.
+## Tutorials climb (T3 → SUBURBS starts a journey).
 func _on_next_map() -> void:
+	if _travelling:
+		return
 	_settle_run()
 	if daily:
 		daily = false
+	elif journey:
+		if _journey_continues() and tier + 1 < Mission.count():
+			_move_out()
+			return
+		tier = Mission.first_real()
 	elif _last_success:
 		tier = mini(tier + 1, Mission.count() - 1)
 	_regenerate(randi())
+
+
+func _journey_continues() -> bool:
+	return _last_success or not JOURNEY_ENDS_ON_ESCAPE
+
+
+## The travel beat: lift off the east edge, build the next sector, come in
+## over its west edge. Input is off until the camera settles.
+func _move_out() -> void:
+	_travelling = true
+	hud.set_continue("")
+	hud.hide_result()
+	if sniper_active:
+		_exit_sniper()
+	_end_bullet_time()
+	var next_name := String(Mission.tier(tier + 1)["name"])
+	hud.toast("MOVING OUT  →  %s" % next_name, Color("2FAF8E"))
+	Sfx.play("sting")
+	var tw := create_tween()
+	tw.tween_property(cam_rig, "position", Vector3(world_size * 0.9, 0, 0), 1.1).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	await tw.finished
+	tier += 1
+	_regenerate(randi(), true)
+	cam_rig.position = Vector3(-world_size * 0.9, 0, 0)
+	var tw2 := create_tween()
+	tw2.tween_property(cam_rig, "position", Vector3.ZERO, 1.1).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	await tw2.finished
+	_travelling = false
 
 
 ## Bank and record whatever the run has earned so far beyond what's already
@@ -804,8 +881,14 @@ func _settle_run() -> void:
 		Game.add_bank(delta)
 		_settled = Game.score
 	var key := _score_key()
-	if Game.record(key, mission_score):
+	if Game.record(key, _sector_score()):
 		hud.set_best(Game.best(key))
+
+
+## What the tier/daily board sees: this map's own points (a journey carries
+## earlier sectors' score in `mission_score`; the all-time board takes that).
+func _sector_score() -> int:
+	return mission_score - sector_base
 
 
 ## Arcade name entry when the run makes a board (its tier/daily, or all-time).
@@ -813,12 +896,14 @@ func _maybe_enter_name() -> void:
 	if Mission.is_tutorial(tier) and not daily:
 		return
 	var key := _score_key()
-	if Game.has_entry(key) or Game.has_entry("all"):
-		return
-	if not (Game.qualifies(key, mission_score) or Game.qualifies("all", mission_score)):
+	var on_key := Game.qualifies(key, _sector_score()) and not Game.has_entry(key)
+	var on_all := Game.qualifies("all", mission_score) and not Game.has_entry("all")
+	if Game.has_entry("all"):
+		Game.update_run("all", mission_score)   # a journey already on the board: raise its run total
+	if not (on_key or on_all):
 		return
 	var where := ("DAILY " + Game.daily_date().substr(5)) if daily else String(Mission.tier(tier)["name"])
-	hud.show_entry("%s   ·   %s" % [where, _fmt_score(mission_score)])
+	hud.show_entry("%s   ·   %s" % [where, _fmt_score(_sector_score() if on_key else mission_score)])
 
 
 func _fmt_score(n: int) -> String:
@@ -832,8 +917,8 @@ func _fmt_score(n: int) -> String:
 
 func _on_name_entered(name: String) -> void:
 	var key := _score_key()
-	var r := Game.submit(key, name, mission_score, hvt_killed, hvts.size(),
-		("DAILY" if daily else String(Mission.tier(tier)["name"])))
+	var r := Game.submit(key, name, _sector_score(), hvt_killed, hvts.size(),
+		("DAILY" if daily else String(Mission.tier(tier)["name"])), mission_score)
 	var rank := int(r["rank"])
 	var all := int(r["all"])
 	if rank > 0 or all > 0:
@@ -1327,7 +1412,7 @@ func _on_building_collapsed() -> void:
 		get_tree().create_timer(1.6, false, false, true).timeout.connect(func() -> void:
 			hud.show_result(_last_success, mission_score, 1.0, hvt_killed, hvts.size(),
 				"" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else ""),
-				Game.best(key), false, true, Game.score)
+				Game.best(key), false, true, Game.score, _journey_mode(), sector, _sector_score())
 			_maybe_enter_name())
 
 
@@ -1383,16 +1468,32 @@ func _check_mission_end() -> void:
 	hud.set_mission_score(mission_score)
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
 	var key := _score_key()
-	var new_best := Game.record(key, mission_score)
+	var new_best := Game.record(key, _sector_score())
 	var best := Game.best(key)
-	_settled = 0
 	_settle_run()   # kept score goes to the garage bank
 	hud.set_best(best)
 	var next_name := "" if daily else (String(Mission.tier(tier + 1)["name"]) if tier + 1 < Mission.count() else "")
-	hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
+	var jm := _journey_mode()
+	if jm == "next":
+		hud.set_continue("MOVE OUT: %s ▶" % next_name)
+	elif jm != "":
+		hud.set_continue("NEW JOURNEY ▶")
+	else:
+		hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
 	get_tree().create_timer(2.2, false, false, true).timeout.connect(func() -> void:
-		hud.show_result(hvt_escaped == 0, mission_score, wreck, hvt_killed, hvts.size(), next_name, best, new_best)
+		hud.show_result(hvt_escaped == 0, mission_score, wreck, hvt_killed, hvts.size(), next_name, best, new_best,
+			false, 0, jm, sector, _sector_score())
 		_maybe_enter_name())
+
+
+## "" outside a journey; else "next" (cleared, more sectors), "done" (cleared
+## the last sector) or "over" (the run ended here).
+func _journey_mode() -> String:
+	if not journey:
+		return ""
+	if not _journey_continues():
+		return "over"
+	return "next" if tier + 1 < Mission.count() else "done"
 
 
 ## Reticle near a screen edge pans the scope that way, like sweeping a real one.

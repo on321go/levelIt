@@ -111,23 +111,34 @@ func _insert(key: String, e: Dictionary) -> int:
 
 
 ## Returns {"rank": rank on `key` (0 = didn't make it), "all": rank all-time}.
-func submit(key: String, name: String, s: int, hvt: int, total: int, tier_name: String) -> Dictionary:
+## `s` is the sector/daily score for `key`; `s_all` (default `s`) is what the
+## all-time board sees — on a journey that's the run total. A run that already
+## sits on a board gets its entry raised instead of a second row.
+func submit(key: String, name: String, s: int, hvt: int, total: int, tier_name: String, s_all := -1) -> Dictionary:
+	if s_all < 0:
+		s_all = s
 	var e := {"name": name, "score": s, "hvt": hvt, "total": total, "tier": tier_name,
 		"date": daily_date(), "id": run_id}
 	var r := {"rank": 0, "all": 0}
-	if qualifies(key, s):
+	if has_entry(key):
+		update_run(key, s)
+	elif qualifies(key, s):
 		r["rank"] = _insert(key, e.duplicate())
-	if qualifies("all", s):
-		r["all"] = _insert("all", e.duplicate())
+	if has_entry("all"):
+		update_run("all", s_all)
+	elif qualifies("all", s_all):
+		var ea := e.duplicate()
+		ea["score"] = s_all
+		r["all"] = _insert("all", ea)
 	_save.set_value("settings", "last_name", name)
 	_save.save(SAVE_PATH)
 	return r
 
 
-## The current run kept scoring after it was submitted: raise its entries.
+## The current run kept scoring after it was submitted: raise its entry on `key`.
 func update_run(key: String, s: int) -> void:
 	var changed := false
-	for k: String in [key, "all"]:
+	for k: String in [key]:
 		var b := board(k)
 		for e: Dictionary in b:
 			if int(e["id"]) == run_id and s > int(e["score"]):
@@ -315,6 +326,16 @@ func register_debris(n: Node) -> void:
 
 func unregister_debris(n: Node) -> void:
 	_debris.erase(n)
+
+
+## Journey: the next sector keeps the run (score, tokens, boosts, run id) and
+## only drops the chain and the debris list.
+func next_sector() -> void:
+	mult = 1
+	_chain_t = 0.0
+	_debris.clear()
+	score_changed.emit(score, mult)
+	meter_changed.emit(meter, tokens)
 
 
 func reset() -> void:
