@@ -61,6 +61,7 @@ var _pause: PanelContainer
 var _btn_pause: Button
 var _setting_btns: Dictionary = {}
 var _title: Control
+var _fade: ColorRect   # travel haze between sectors (under the title, over everything else)
 var _title_sub: Label
 var _title_bank: Label
 var _game_ui: Array[Control] = []
@@ -1045,7 +1046,20 @@ func show_pause(on: bool) -> void:
 
 # ---------------------------------------------------------------- title
 
+## Full-screen haze for the journey's travel beat: fade_to(1) hides the map
+## swap, fade_to(0) reveals the new sector. Returns the tween to await.
+func fade_to(a: float, t: float) -> Tween:
+	var tw := create_tween()
+	tw.tween_property(_fade, "color:a", a, t)
+	return tw
+
+
 func _build_title(root: Control) -> void:
+	_fade = ColorRect.new()
+	_fade.color = Color(Palette.LAND.lightened(0.25), 0.0)
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_fade)
 	_title = Control.new()
 	_title.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_title.mouse_filter = Control.MOUSE_FILTER_STOP   # swallow taps: no weapons from the title

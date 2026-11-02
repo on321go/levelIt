@@ -840,8 +840,15 @@ func _journey_continues() -> bool:
 	return _last_success or not JOURNEY_ENDS_ON_ESCAPE
 
 
-## The travel beat: lift off the east edge, build the next sector, come in
-## over its west edge. Input is off until the camera settles.
+## The travel beat: the camera flies east the whole way — out over the old
+## sector, through a short haze (under which the next sector is built and the
+## rig is moved back west by the same distance), and in over the new one. One
+## direction, no stop: the ortho view's ground footprint is ~180 m deep, so a
+## visible swap would read as a halt. Input is off until the camera settles.
+const TRAVEL_D := 60.0     # m flown each side of the swap
+const TRAVEL_T := 1.0      # s each side
+const TRAVEL_FADE := 0.35  # s of haze either side of the swap
+
 func _move_out() -> void:
 	_travelling = true
 	hud.set_continue("")
@@ -853,13 +860,16 @@ func _move_out() -> void:
 	hud.toast("MOVING OUT  →  %s" % next_name, Color("2FAF8E"))
 	Sfx.play("sting")
 	var tw := create_tween()
-	tw.tween_property(cam_rig, "position", Vector3(world_size * 0.9, 0, 0), 1.1).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(cam_rig, "position", cam_rig.position + Vector3(TRAVEL_D, 0, 0), TRAVEL_T).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_SINE)
+	get_tree().create_timer(TRAVEL_T - TRAVEL_FADE, false, false, true).timeout.connect(func() -> void:
+		hud.fade_to(1.0, TRAVEL_FADE))
 	await tw.finished
 	tier += 1
-	_regenerate(randi(), true)
-	cam_rig.position = Vector3(-world_size * 0.9, 0, 0)
+	_regenerate(randi(), true)              # resets the rig to the new sector's centre…
+	cam_rig.position = Vector3(-TRAVEL_D, 0, 0)   # …so keep flying east into it
 	var tw2 := create_tween()
-	tw2.tween_property(cam_rig, "position", Vector3.ZERO, 1.1).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw2.tween_property(cam_rig, "position", Vector3.ZERO, TRAVEL_T).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
+	hud.fade_to(0.0, TRAVEL_FADE)
 	await tw2.finished
 	_travelling = false
 
