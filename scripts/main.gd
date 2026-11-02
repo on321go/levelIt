@@ -220,6 +220,7 @@ func _smoke_test() -> void:
 			tgt = (n as Node3D).global_position
 			break
 	print("[smoke] target ", tgt, " buildings ", buildings_total)
+	print("[smoke] load: ", _load_line())
 	var bs0 := _bake_stats()
 	print("[smoke] bake: ", bs0["baked"], " of ", bs0["buildings"], " buildings baked, ", bs0["hidden"], "/", bs0["chunks"],
 			" chunks in bakes (", bs0["meshes"], " mesh instances replaced), ", bs0["verts"], " verts, lit surfaces ", bs0["lit"], ", bake took ", _bake_ms, " ms")
@@ -370,6 +371,11 @@ func _smoke_test() -> void:
 	print("[smoke] journey: mode '", j_mode, "' tier ", j_tier, "->", tier, " sector ", sector, " score ", j_score, "->", Game.score,
 			" tokens ", j_tokens, "->", Game.tokens, " travelling ", mid_travel, "->", _travelling, " label '", hud._seed.text.substr(0, 20),
 			"' settled ", _settled, " base ", sector_base, " banked on exit ", Game.bank() - j_bank)
+	await get_tree().create_timer(2.0).timeout
+	print("[smoke] load after move-out (sector 2, tier ", tier, "): ", _load_line())
+	_on_next_map()   # not cleared: a fresh journey from the first tier
+	await get_tree().create_timer(2.0).timeout
+	print("[smoke] load after a fresh map (tier ", tier, "): ", _load_line())
 	Game._save.set_value("garage", "bank", bank0)
 	Game._save.save(Game.SAVE_PATH)
 	hud.pause_requested.emit(true)
@@ -414,6 +420,45 @@ func _smoke_test() -> void:
 	var bs2 := _bake_stats()
 	print("[smoke] bake at night: ", bs2["lit"], " of ", bs2["baked"], " bakes carry a lit-pane surface (dirty ", bs2["dirty"], ")")
 	get_tree().quit()
+
+
+func _load_line() -> String:
+	var main_kids := get_child_count()
+	var chunks := get_tree().get_nodes_in_group("chunks").size()
+	var kinds: Dictionary = {}
+	for c in get_children():
+		var k := c.get_class()
+		kinds[k] = int(kinds.get(k, 0)) + 1
+	return "nodes %d orphans %d main-children %d %s chunks %d (prop chunks %d) soldiers %d visible meshes %d particles %d lights %d tweens %d" % [
+		get_tree().get_node_count(), int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), main_kids, str(kinds), chunks,
+		_prop_chunks(), get_tree().get_nodes_in_group("soldiers").size(), _visible_meshes(get_tree().root),
+		_count_type(get_tree().root, "GPUParticles3D"), _count_type(get_tree().root, "Light3D"), get_tree().get_processed_tweens().size()]
+
+
+func _prop_chunks() -> int:
+	var k := 0
+	for c in get_tree().get_nodes_in_group("chunks"):
+		if (c as Chunk).building == null:
+			k += 1
+	return k
+
+
+func _visible_meshes(n: Node) -> int:
+	var k := 0
+	if n is MeshInstance3D and (n as MeshInstance3D).is_visible_in_tree():
+		k = 1
+	elif n is MultiMeshInstance3D and (n as MultiMeshInstance3D).is_visible_in_tree():
+		k = 1
+	for c in n.get_children():
+		k += _visible_meshes(c)
+	return k
+
+
+func _count_type(n: Node, cls: String) -> int:
+	var k := 1 if n.is_class(cls) else 0
+	for c in n.get_children():
+		k += _count_type(c, cls)
+	return k
 
 
 func _bake_stats() -> Dictionary:
@@ -570,6 +615,7 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 		h.killed.connect(_on_hvt_killed)
 	hud.set_hvts(0, 0, hvts.size())
 	_mission_over = false
+	_last_success = false
 	mission_score = 0
 	hud.set_mission_score(0)
 	hud.set_continue("")
