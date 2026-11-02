@@ -59,6 +59,14 @@ const TIERS: Array[Dictionary] = [
 		"hvt_count": 3, "bases": 4, "depots": 3, "gunship": true, "apc": true,
 		"hesco": true, "tank": true,
 	},
+	{
+		# Airport: runway + apron airside, terminal / hangars / fuel farm / ATC
+		# landside; airliners as fuel targets, traffic overhead, bowsers on the
+		# service road. `planes` = airliners parked at the start.
+		"name": "AIRPORT", "recipe": "airport",
+		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
+		"tankers": true, "planes": 4,
+	},
 ]
 
 

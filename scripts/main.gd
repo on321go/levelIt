@@ -77,6 +77,7 @@ var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
 var tier := Mission.first_real()  # index into Mission.TIERS; NEXT MAP after a win advances it
 var _bake_ms := 0   # last map's merged-mesh bake time (perf readout for the smoke test)
+var _stats: Dictionary = {}   # last WorldGen.generate stats
 var _hints_shown: Array[String] = []
 var daily := false               # today's shared seed; best score kept per date
 # Journey: PLAY is one run through the tiers — each sector its own 80 m map,
@@ -214,6 +215,10 @@ func _ready() -> void:
 func _smoke_test() -> void:
 	title_mode = false
 	hud.show_title(false)
+	if String(Mission.tier(tier).get("recipe", "")) == "airport":
+		await _smoke_airport()
+		get_tree().quit()
+		return
 	var tgt := Vector3.ZERO
 	for n in get_tree().get_nodes_in_group("buildings"):
 		if n is Building and (n as Building).chunks.size() > 10:
@@ -422,6 +427,103 @@ func _smoke_test() -> void:
 	get_tree().quit()
 
 
+## BIU_TIER=7 BIU_SMOKE=1: the airport's traffic and fuel targets.
+func _smoke_airport() -> void:
+	var af := _stats.get("airfield") as Airfield
+	print("[smoke] airport: airfield ", af != null, " planes ", af.planes.size() if af else -1, " stands taken ", af._stands_taken.size() if af else -1,
+			" aa ", get_tree().get_nodes_in_group("aa").size(), " hvts ", hvts.size(), " load: ", _load_line())
+	if af == null:
+		return
+	for n in get_tree().get_nodes_in_group("aa"):   # measure the payloads, not the map's AA
+		if n is AaTurret:
+			(n as AaTurret).destroy(Vector3.ZERO, 0.1)
+		elif n is Gunship:
+			(n as Gunship).destroy(Vector3.ZERO, 0.1)
+	await get_tree().create_timer(0.5).timeout
+	# 1. Departure: taxi → roll → climb → gone.
+	var first: Airliner = af.planes[0]
+	var p0 := first.global_position
+	af.depart_plane(first)
+	var states: Array[int] = []
+	for i in 22:
+		await get_tree().create_timer(1.0).timeout
+		if not is_instance_valid(first):
+			states.append(-1)
+			break
+		if states.is_empty() or states[states.size() - 1] != first.state:
+			states.append(first.state)
+			print("[smoke]   departure t=", i + 1, " state ", first.state, " at ", first.global_position)
+	print("[smoke] departure: states ", states, " (TAXI 1 ROLL 2 CLIMB 3, -1 = freed) moved ", not is_instance_valid(first) or first.global_position.distance_to(p0) > 20.0)
+	# 4. Arrival lands and parks on a free stand.
+	var before := af.planes.size()
+	af._arrive_t = 0.0
+	af._depart_t = 999.0
+	var arrived := false
+	var arr: Airliner = null
+	for i in 24:
+		await get_tree().create_timer(1.0).timeout
+		if arr == null:
+			for q in af.planes:
+				if is_instance_valid(q) and q.state == Airliner.State.APPROACH:
+					arr = q
+		if arr and is_instance_valid(arr):
+			print("[smoke]   arrival t=", i + 1, " state ", arr.state, " at ", arr.global_position, " wps ", arr._wps.size())
+		if arr and is_instance_valid(arr) and arr.state == Airliner.State.PARKED:
+			arrived = true
+			break
+	print("[smoke] arrival: spawned ", arr != null, " parked ", arrived, " at ", arr.global_position if (arr and is_instance_valid(arr)) else Vector3.INF,
+			" planes ", before, "->", af.planes.size())
+	# 2. Hellfire on a parked airliner: dies, fuel goes up (+1 token via Airfield.detonated).
+	Game.tokens = 0
+	var tok0 := Game.tokens
+	var parked: Airliner = af.planes[0]
+	var pp := parked.global_position
+	explode(pp + Vector3(1.0, 0.5, 0), 3.5, 1.0)
+	await get_tree().create_timer(1.2).timeout
+	print("[smoke] parked airliner hit: destroyed ", parked.is_destroyed, " boomed ", parked._boomed, " tokens ", tok0, "->", Game.tokens,
+			" crater under it ", fire_grid.height_at(pp) < -0.2)
+	# 3. Crater on the runway, then a departure rolls into it.
+	fire_grid.crater(Vector3(-10.0, 0, Airfield.RUNWAY_Z), 7.0)
+	await get_tree().process_frame
+	var runner: Airliner = null
+	for q in af.planes:
+		if is_instance_valid(q) and q.state == Airliner.State.PARKED and not q.is_destroyed:
+			runner = q
+			break
+	Game.tokens = 0
+	var tok1 := Game.tokens
+	if runner:
+		af.depart_plane(runner)
+	var crashed := false
+	for i in 16:
+		await get_tree().create_timer(1.0).timeout
+		if runner == null or not is_instance_valid(runner) or runner.is_destroyed:
+			crashed = runner != null and (not is_instance_valid(runner) or runner.is_destroyed)
+			break
+	print("[smoke] runway crater: departing plane crashed ", crashed, " tokens ", tok1, "->", Game.tokens)
+	# 5. Flyover: appears at cruise height, an airburst drops it, the wreck detonates where it lands.
+	af._cruise_t = 0.0
+	await get_tree().create_timer(1.5).timeout
+	var fly: Airliner = null
+	for q in af.planes:
+		if is_instance_valid(q) and q.state == Airliner.State.CRUISE:
+			fly = q
+	Game.tokens = 0
+	var tok2 := Game.tokens
+	var air_ok := fly != null and fly.airborne()
+	if fly:
+		explode(fly.predict(0.0), 3.5, 1.0)
+	var landed_boom := false
+	for i in 8:
+		await get_tree().create_timer(0.5).timeout
+		if fly and is_instance_valid(fly) and fly._boomed:
+			landed_boom = true
+			break
+	print("[smoke] flyover: airborne ", air_ok, " destroyed ", fly.is_destroyed if (fly and is_instance_valid(fly)) else false,
+			" wreck boomed on landing ", landed_boom, " tokens ", tok2, "->", Game.tokens)
+	print("[smoke] airport done: ", _load_line())
+
+
 func _load_line() -> String:
 	var main_kids := get_child_count()
 	var chunks := get_tree().get_nodes_in_group("chunks").size()
@@ -594,14 +696,15 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	fire_grid.ignited.connect(_on_tile_ignited)
 
 	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, m)
+	_stats = stats
 	buildings_total = int(stats["buildings"])
 	_bake_ms = int(stats.get("bake_ms", 0))
 	buildings_down = 0
 	for b in get_tree().get_nodes_in_group("buildings"):
 		if b is Building:
 			b.collapsed.connect(_on_building_collapsed)
-	for bar in get_tree().get_nodes_in_group("barrels"):
-		if bar is Barrel or bar is Vehicle:
+	for bar in get_tree().get_nodes_in_group("barrels"):   # Barrel, Vehicle, Airfield (planes relay through it)
+		if bar.has_signal("detonated"):
 			bar.detonated.connect(_on_barrel)
 	hvts = stats["hvts"]
 	roads = stats["roads"]
@@ -1015,9 +1118,10 @@ func _fire_at(screen: Vector2) -> void:
 		return
 	if cooldown > 0.0:
 		return
-	# Tapping the patrol gunship itself aims the strike at where it will be
-	# when the missile arrives: an airburst, the only way ordnance reaches it.
-	var gun := _pick_gunship(screen)
+	# Tapping the patrol gunship (or an airliner in the air) aims the strike at
+	# where it will be when the missile arrives: an airburst, the only way
+	# ordnance reaches it.
+	var gun := _pick_air(screen)
 	match weapon:
 		Weapon.HELLFIRE:
 			if not Game.spend_tokens(Game.HELLFIRE_COST):
@@ -1025,14 +1129,14 @@ func _fire_at(screen: Vector2) -> void:
 				return
 			cooldown_total = 0.9
 			cooldown = cooldown_total
-			_missile(gun.predict(0.4) if gun else p, 0.4, 3.5 * Game.blast_mult(), 1.0, 0.25)
+			_missile(_lead(gun, 0.4, p), 0.4, 3.5 * Game.blast_mult(), 1.0, 0.25)
 		Weapon.TOMAHAWK:
 			if not Game.rampage() and not Game.spend_tokens(Game.TOMAHAWK_COST):
 				hud.toast("NEED %d TOKENS" % Game.TOMAHAWK_COST, Color("E8473A"))
 				return
 			cooldown_total = 0.7 if Game.rampage() else 1.6
 			cooldown = cooldown_total
-			_missile(gun.predict(1.3) if gun else p, 1.3, 7.0 * Game.blast_mult(), 1.9, 0.5)
+			_missile(_lead(gun, 1.3, p), 1.3, 7.0 * Game.blast_mult(), 1.9, 0.5)
 		Weapon.ROVER:
 			if not Game.spend_tokens(Game.ROVER_COST):
 				hud.toast("NEED %d TOKENS" % Game.ROVER_COST, Color("E8473A"))
@@ -1101,18 +1205,32 @@ func _release_guide() -> void:
 		_guide_ring = null
 
 
-func _pick_gunship(screen: Vector2) -> Gunship:
+## The airborne thing under the tap, if any: the gunship or a flying airliner.
+func _pick_air(screen: Vector2) -> Heli:
 	var o := cam.project_ray_origin(screen)
 	var d := cam.project_ray_normal(screen)
-	for n in get_tree().get_nodes_in_group("gunships"):
-		var g := n as Gunship
-		if g == null or g.is_destroyed:
-			continue
-		var gp := g.global_position + Vector3(0, 0.9, 0)
-		var t := (gp - o).dot(d)
-		if t > 0.0 and (o + d * t).distance_to(gp) < 2.2:
-			return g
-	return null
+	var best: Heli = null
+	var best_t := INF
+	for grp: String in ["gunships", "planes"]:
+		for n in get_tree().get_nodes_in_group(grp):
+			var h := n as Heli
+			if h == null or h.is_destroyed:
+				continue
+			if h is Airliner and not (h as Airliner).airborne():
+				continue
+			var hp := h.global_position + Vector3(0, 0.9, 0)
+			var t := (hp - o).dot(d)
+			var r := 2.2 if h is Gunship else 4.5   # an airliner is a bigger target
+			if t > 0.0 and t < best_t and (o + d * t).distance_to(hp) < r:
+				best = h
+				best_t = t
+	return best
+
+
+func _lead(h: Heli, flight: float, fallback: Vector3) -> Vector3:
+	if h == null:
+		return fallback
+	return h.call("predict", flight)
 
 
 func _edge_point_toward(p: Vector3) -> Vector3:
@@ -1450,7 +1568,7 @@ func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
 	Game.add_tokens(1)
 	Sfx.play("ding", -4.0, 0.0)
 	# Name the big ones so a tanker or silo going up reads as the event it is.
-	var what := "SILO" if radius >= 8.0 else ("TANKER" if radius >= 6.0 else "KABOOM")
+	var what := "SILO" if radius >= 8.0 else ("AIRLINER" if radius >= 6.5 else ("TANKER" if radius >= 6.0 else "KABOOM"))
 	hud.toast("%s  +1 TOKEN" % what, Color("E8742F"))
 	explode(pos, radius, power)
 
