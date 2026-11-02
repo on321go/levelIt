@@ -219,6 +219,10 @@ func _smoke_test() -> void:
 		await _smoke_airport()
 		get_tree().quit()
 		return
+	if String(Mission.tier(tier).get("recipe", "")) == "oilfield":
+		await _smoke_oilfield()
+		get_tree().quit()
+		return
 	var tgt := Vector3.ZERO
 	for n in get_tree().get_nodes_in_group("buildings"):
 		if n is Building and (n as Building).chunks.size() > 10:
@@ -427,7 +431,54 @@ func _smoke_test() -> void:
 	get_tree().quit()
 
 
-## BIU_TIER=7 BIU_SMOKE=1: the airport's traffic and fuel targets.
+## BIU_TIER=7 BIU_SMOKE=1: the oil field — four isolated leases, one race per pipeline.
+func _smoke_oilfield() -> void:
+	var pipes: Array[Pipeline] = []
+	for n in world.get_children():
+		if n is Pipeline:
+			pipes.append(n)
+	var jacks := 0
+	var silos := 0
+	for n in get_tree().get_nodes_in_group("barrels"):
+		if n is Barrel and (n as Barrel)._scale >= 2.5:
+			silos += 1
+	jacks = _count_class(world, "Pumpjack")
+	print("[smoke] oilfield: leases ", _stats.get("leases", 0), " pipelines ", pipes.size(), " segments ", pipes.map(func(p: Pipeline) -> int: return p._segs.size()),
+			" pumpjacks ", jacks, " silos ", silos, " hvts ", hvts.size(), " aa ", get_tree().get_nodes_in_group("aa").size(), " load: ", _load_line())
+	if pipes.is_empty():
+		return
+	for n in get_tree().get_nodes_in_group("aa"):
+		if n is AaTurret:
+			(n as AaTurret).destroy(Vector3.ZERO, 0.1)
+		elif n is Gunship:
+			(n as Gunship).destroy(Vector3.ZERO, 0.1)
+	await get_tree().create_timer(0.5).timeout
+	# Break one segment in the middle of the first pipeline: the race must stay on that lease.
+	var p0 := pipes[0]
+	var mid: Chunk = p0._segs[p0._segs.size() / 2]
+	var tok0 := Game.tokens
+	Game.tokens = 0
+	mid.damage(2.0, mid.global_position + Vector3(0, -1, 0), 0.8)
+	await get_tree().create_timer(14.0).timeout
+	var lit: Array[int] = []
+	for p in pipes:
+		lit.append(p._lit.size())
+	var others := 0
+	for i in range(1, pipes.size()):
+		others += lit[i]
+	print("[smoke] oilfield race: lit per pipeline ", lit, " (first ", p0._segs.size(), " segs) other leases lit ", others,
+			" tokens 0->", Game.tokens, " burning tiles ", fire_grid.burning_set.size())
+	print("[smoke] oilfield done: ", _load_line())
+
+
+func _count_class(n: Node, _cls: String) -> int:
+	var k := 1 if n is Pumpjack else 0
+	for c in n.get_children():
+		k += _count_class(c, _cls)
+	return k
+
+
+## BIU_TIER=8 BIU_SMOKE=1: the airport's traffic and fuel targets.
 func _smoke_airport() -> void:
 	var af := _stats.get("airfield") as Airfield
 	print("[smoke] airport: airfield ", af != null, " planes ", af.planes.size() if af else -1, " stands taken ", af._stands_taken.size() if af else -1,

@@ -18,68 +18,88 @@ var _race_t := 0.0
 
 ## `toward_road`: unit vector from the pipe toward the road centre (valves go there).
 static func create(world: Node3D, from: Vector3, to: Vector3, toward_road: Vector3, stats: Dictionary) -> Pipeline:
+	return create_path(world, [from, to], toward_road, stats)
+
+
+## A pipeline along a polyline (oil field: pad to pad to the tank battery).
+## Segment indices run straight through the corners, so a race crosses them.
+## `side`: unit vector the valves are offset toward (ZERO = alternate left/right).
+static func create_path(world: Node3D, pts: Array[Vector3], side: Vector3, stats: Dictionary) -> Pipeline:
 	var p := Pipeline.new()
 	world.add_child(p)
-	p._build(from, to, toward_road, stats)
+	p._build_path(pts, side, stats)
 	return p
 
 
-func _build(from: Vector3, to: Vector3, toward_road: Vector3, stats: Dictionary) -> void:
-	var dir := to - from
-	dir.y = 0.0
-	var length := dir.length()
-	dir = dir.normalized()
-	var n := maxi(2, int(length / SEG_LEN))
-	var yaw := atan2(-dir.x, -dir.z)
-	for i in n:
-		var c := from + dir * (SEG_LEN * (i + 0.5))
-		var seg := Chunk.new()
-		seg.kind = Chunk.Kind.DECOR
-		seg.mass = 1.5
-		seg.hp = 0.5
-		var mi := MeshInstance3D.new()
-		mi.name = "Mesh"
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.26
-		cm.bottom_radius = 0.26
-		cm.height = SEG_LEN * 0.98
-		cm.radial_segments = 10
-		mi.mesh = cm
-		mi.rotation_degrees = Vector3(90, 0, 0)
-		mi.material_override = Palette.mat(Palette.SCORCH)
-		seg.add_child(mi)
-		var cs := CollisionShape3D.new()
-		var bs := BoxShape3D.new()
-		bs.size = Vector3(0.52, 0.52, SEG_LEN * 0.98)
-		cs.shape = bs
-		seg.add_child(cs)
-		var leg := MeshInstance3D.new()
-		var lm := BoxMesh.new()
-		lm.size = Vector3(0.14, 0.4, 0.14)
-		leg.mesh = lm
-		leg.position.y = -0.4
-		leg.material_override = Palette.mat(Palette.CHAR)
-		seg.add_child(leg)
-		seg.position = c + Vector3(0, 0.6, 0)
-		seg.rotation.y = yaw
-		add_child(seg)
-		seg.lost.connect(_on_seg_lost.bind(i))
-		_segs.append(seg)
-		if i % VALVE_EVERY == 0 or i == n - 1:
-			var b := Barrel.create(c + toward_road * 0.85)   # valve on the sidewalk
-			get_parent().add_child(b)
-			_valves[i] = b
-			stats["barrels"] = int(stats["barrels"]) + 1
-			var wheel := MeshInstance3D.new()   # valve handwheel on the pipe
-			var wm := TorusMesh.new()
-			wm.inner_radius = 0.18
-			wm.outer_radius = 0.3
-			wm.rings = 10
-			wm.ring_segments = 6
-			wheel.mesh = wm
-			wheel.position.y = 0.45
-			wheel.material_override = Palette.mat(Palette.EMBER)
-			seg.add_child(wheel)
+func _build_path(pts: Array[Vector3], side: Vector3, stats: Dictionary) -> void:
+	var i := 0
+	var n_total := 0
+	for k in range(pts.size() - 1):
+		n_total += maxi(1, int((pts[k + 1] - pts[k]).length() / SEG_LEN))
+	for k in range(pts.size() - 1):
+		var from := pts[k]
+		var dir := pts[k + 1] - from
+		dir.y = 0.0
+		var length := dir.length()
+		dir = dir.normalized()
+		var n := maxi(1, int(length / SEG_LEN))
+		var yaw := atan2(-dir.x, -dir.z)
+		var left := Vector3(-dir.z, 0, dir.x)
+		for j in n:
+			var c := from + dir * (SEG_LEN * (j + 0.5))
+			var toward := side if side != Vector3.ZERO else left * (1.0 if (i / VALVE_EVERY) % 2 == 0 else -1.0)
+			_segment(i, c, yaw, toward, i == n_total - 1, stats)
+			i += 1
+
+
+func _segment(i: int, c: Vector3, yaw: float, toward_road: Vector3, last: bool, stats: Dictionary) -> void:
+	var seg := Chunk.new()
+	seg.kind = Chunk.Kind.DECOR
+	seg.mass = 1.5
+	seg.hp = 0.5
+	var mi := MeshInstance3D.new()
+	mi.name = "Mesh"
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.26
+	cm.bottom_radius = 0.26
+	cm.height = SEG_LEN * 0.98
+	cm.radial_segments = 10
+	mi.mesh = cm
+	mi.rotation_degrees = Vector3(90, 0, 0)
+	mi.material_override = Palette.mat(Palette.SCORCH)
+	seg.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.52, 0.52, SEG_LEN * 0.98)
+	cs.shape = bs
+	seg.add_child(cs)
+	var leg := MeshInstance3D.new()
+	var lm := BoxMesh.new()
+	lm.size = Vector3(0.14, 0.4, 0.14)
+	leg.mesh = lm
+	leg.position.y = -0.4
+	leg.material_override = Palette.mat(Palette.CHAR)
+	seg.add_child(leg)
+	seg.position = c + Vector3(0, 0.6, 0)
+	seg.rotation.y = yaw
+	add_child(seg)
+	seg.lost.connect(_on_seg_lost.bind(i))
+	_segs.append(seg)
+	if i % VALVE_EVERY == 0 or last:
+		var b := Barrel.create(c + toward_road * 0.85)   # valve on the sidewalk
+		get_parent().add_child(b)
+		_valves[i] = b
+		stats["barrels"] = int(stats["barrels"]) + 1
+		var wheel := MeshInstance3D.new()   # valve handwheel on the pipe
+		var wm := TorusMesh.new()
+		wm.inner_radius = 0.18
+		wm.outer_radius = 0.3
+		wm.rings = 10
+		wm.ring_segments = 6
+		wheel.mesh = wm
+		wheel.position.y = 0.45
+		wheel.material_override = Palette.mat(Palette.EMBER)
+		seg.add_child(wheel)
 
 
 func _on_seg_lost(_c: Chunk, i: int) -> void:

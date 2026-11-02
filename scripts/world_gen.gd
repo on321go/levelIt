@@ -45,7 +45,10 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var recipe: String = mission.get("recipe", "suburbs")
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
-	if recipe == "airport":
+	if recipe == "oilfield":
+		road_xs = [0.0]   # the cross: four leases, and the roads are firebreaks
+		road_zs = [0.0]
+	elif recipe == "airport":
 		# Airside (z > -14) is runway, taxiway and apron; landside gets one
 		# service road along the terminal row. No x-road: it would run trucks
 		# onto the runway. Big maps add a perimeter road along each long edge.
@@ -88,6 +91,12 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var atc_done := false
 	var fuel_farms := 0
 	var plant_cells: Array[Vector3] = []   # 2×2 cells taken by the power plant (big airport)
+	if recipe == "oilfield":
+		for sx: float in [-1.0, 1.0]:
+			for sz: float in [-1.0, 1.0]:
+				_oil_lease(world, rng, fg, cover, Vector3(sx * half * 0.5, 0, sz * half * 0.5), half * 0.5, stats,
+						house_lots, squad_lots, open_lots, depots < max_depots)
+				depots += 1
 	if recipe == "airport":
 		_airfield(world, rng, fg, stats, int(mission.get("planes", 4)), half)
 		for sx: float in [-1.0, 1.0]:   # ramp crews on the apron
@@ -104,6 +113,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 		var lot := _lot_center(Vector3(cell.x, 0, cell.y), road_xs, road_zs)
 		var r := rng.randf()
 		match recipe:
+			"oilfield":
+				continue   # built lease by lease above; the lot grid isn't used
 			"airport":
 				if lot.z > -14.0 and lot.z < 20.0:
 					continue   # airside: painted by _airfield
@@ -645,6 +656,134 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 	# Apron AA: the planes are Hellfire targets, not free drone kills.
 	for sx: float in [-1.0, 1.0]:
 		world.add_child(AaTurret.create(Vector3(sx * (half - 6.0), 0, Airfield.APRON_Z + 4.0)))
+
+
+## One oil lease: a quadrant centred on `q` (`r` = half its side). Five
+## pumpjack pads joined by one pipeline that ends at the tank battery (three
+## silos in a bund, a flare beside it), a drilling rig with its site office
+## (HVT compound candidate) and a cleared pad (LZ), a work camp (barracks +
+## depot: the base), scrub, dirt and dead trees for the wildfire.
+static func _oil_lease(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, q: Vector3, r: float,
+		stats: Dictionary, house_lots: Array[Vector3], squad_lots: Array[Vector3], open_lots: Array[Vector3], with_depot: bool) -> void:
+	var sx := signf(q.x)
+	var sz := signf(q.z)
+	# Scrub: dirt patches and a handful of dead trees.
+	for i in 9:
+		var p := q + Vector3(rng.randf_range(-r + 8.0, r - 8.0), 0, rng.randf_range(-r + 8.0, r - 8.0))
+		fg.terrain.paint_rect(p, Vector2(rng.randf_range(3.0, 7.0), rng.randf_range(3.0, 7.0)), Palette.DIRT.lerp(Palette.LAND, rng.randf_range(0.2, 0.6)))
+	for i in 7:
+		var p := q + Vector3(rng.randf_range(-r + 6.0, r - 6.0), 0, rng.randf_range(-r + 6.0, r - 6.0))
+		_tree(world, rng, fg, p)
+	# Site office + derrick near the inner corner (toward the cross); LZ pad beside it.
+	var office := Vector3(sx * 15.0, 0, sz * 15.0)   # a lot centre two cells in from the cross
+	_structure(world, rng, fg, cover, office, OFFICE, false, stats)
+	house_lots.append(office)
+	_derrick(world, rng, fg, office + Vector3(sx * 11.0, 0, 0), stats)
+	var lz := office + Vector3(0, 0, sz * 13.0)
+	fg.terrain.flatten_rect(lz, Vector2(CELL, CELL) * 0.49)
+	fg.clear_fuel_rect(lz, Vector2(CELL, CELL) * 0.46, Palette.DIRT)
+	open_lots.append(lz)
+	# Work camp toward the outer edge on the other axis: two barracks + a depot (AA).
+	var camp := q + Vector3(sx * (r - 16.0), 0, -sz * (r - 14.0))
+	_structure(world, rng, fg, cover, camp, BARRACKS, false, stats)
+	_structure(world, rng, fg, cover, camp + Vector3(0, 0, sz * 10.0), BARRACKS, false, stats)
+	house_lots.push_front(camp)   # bases take the camps first
+	if with_depot:
+		var dl := camp + Vector3(-sx * 10.0, 0, 0)
+		_depot(world, rng, fg, cover, dl, stats, true)
+		squad_lots.append(dl)
+	# Tank battery in the outer corner, flare beside it.
+	var battery := q + Vector3(sx * (r - 14.0), 0, sz * (r - 14.0))
+	fg.terrain.flatten_rect(battery, Vector2(7.0, 7.0))
+	fg.clear_fuel_rect(battery, Vector2(6.5, 6.5), Palette.SIDEWALK)
+	for i in 3:
+		world.add_child(Barrel.create(battery + Vector3((i - 1) * 3.4, 0, 0), 2.6))
+		stats["barrels"] = int(stats["barrels"]) + 1
+	for s: float in [-1.0, 1.0]:   # bund wall
+		_prop(world, Vector3(13.0, 0.6, 0.4), battery + Vector3(0, 0.3, s * 5.6), Palette.SANDBAG, 3.0, 1.2, false)
+		_prop(world, Vector3(0.4, 0.6, 11.0), battery + Vector3(s * 6.4, 0.3, 0), Palette.SANDBAG, 3.0, 1.2, false)
+	_flare(world, battery + Vector3(-sx * 9.0, 0, sz * 2.0))
+	# Pumpjack pads: five, spread over the lease's middle, away from the rest.
+	var pads: Array[Vector3] = []
+	var avoid: Array[Vector3] = [office, camp, camp + Vector3(0, 0, sz * 10.0), battery, lz, office + Vector3(sx * 11.0, 0, 0)]
+	var tries := 0
+	while pads.size() < 5 and tries < 80:
+		tries += 1
+		var p := q + Vector3(rng.randf_range(-r + 9.0, r - 9.0), 0, rng.randf_range(-r + 9.0, r - 9.0))
+		var ok := true
+		for a in avoid:
+			if a.distance_to(p) < 12.0:
+				ok = false
+		for a in pads:
+			if a.distance_to(p) < 12.0:
+				ok = false
+		if ok:
+			pads.append(p)
+	# Order the pads by angle around the lease centre so the pipeline doesn't cross itself.
+	pads.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		return atan2(a.z - q.z, a.x - q.x) < atan2(b.z - q.z, b.x - q.x))
+	var path: Array[Vector3] = []
+	for p in pads:
+		fg.terrain.flatten_rect(p, Vector2(3.5, 3.5))
+		fg.clear_fuel_rect(p, Vector2(3.2, 3.2), Palette.DIRT.darkened(0.1))
+		var yaw := rng.randf() * TAU
+		var base := _prop(world, Vector3(2.4, 0.3, 4.2), p + Vector3(0, 0.15, 0), Palette.SIDEWALK.darkened(0.1), 6.0, 1.6, false, yaw)
+		Pumpjack.create(base, Vector3(0, 0.15, 0), 0.0, rng)
+		world.add_child(Barrel.create(p + Vector3(cos(yaw) * 2.6, 0, -sin(yaw) * 2.6), 0.9))   # wellhead tank
+		stats["barrels"] = int(stats["barrels"]) + 1
+		path.append(p + Vector3(-cos(yaw) * 2.2, 0, sin(yaw) * 2.2))
+	path.append(battery + Vector3(-sx * 7.5, 0, -sz * 7.5))
+	if path.size() >= 2:
+		Pipeline.create_path(world, path, Vector3.ZERO, stats)
+	stats["leases"] = int(stats.get("leases", 0)) + 1
+
+
+## Drilling rig: a 14 m lattice derrick (four legs + braces + crown) over a
+## rig floor. A Building, so losing legs drops it.
+static func _derrick(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, pos: Vector3, stats: Dictionary) -> void:
+	fg.terrain.flatten_rect(pos, Vector2(4.5, 4.5))
+	fg.clear_fuel_rect(pos, Vector2(4.2, 4.2), Palette.SIDEWALK.darkened(0.1))
+	var b := Building.new()
+	b.position = pos
+	b.half_extents = Vector2(2.2, 2.2)
+	world.add_child(b)
+	b.add_to_group("buildings")
+	var h := 14.0
+	var steel := Palette.SCORCH
+	_chunk(b, Chunk.Kind.SLAB, 0, Vector3(5.0, 0.5, 5.0), Vector3(0, 0.25, 0), Palette.SIDEWALK.darkened(0.2), 8.0, 2.0)   # rig floor
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			var leg := _chunk(b, Chunk.Kind.PILLAR, 0, Vector3(0.3, h, 0.3), Vector3(sx * 1.6, h * 0.5 + 0.5, sz * 1.6), steel, 3.0, 0.9)
+			leg.rotation = Vector3(-sz * 0.06, 0, sx * 0.06)
+	for k in 3:   # braces
+		var y := 3.5 + k * 3.5
+		var w := 3.2 - k * 0.4
+		_chunk(b, Chunk.Kind.WALL, 1, Vector3(w, 0.2, 0.2), Vector3(0, y, w * 0.5), steel, 1.0, 0.5)
+		_chunk(b, Chunk.Kind.WALL, 1, Vector3(w, 0.2, 0.2), Vector3(0, y, -w * 0.5), steel, 1.0, 0.5)
+		_chunk(b, Chunk.Kind.WALL, 1, Vector3(0.2, 0.2, w), Vector3(w * 0.5, y, 0), steel, 1.0, 0.5)
+		_chunk(b, Chunk.Kind.WALL, 1, Vector3(0.2, 0.2, w), Vector3(-w * 0.5, y, 0), steel, 1.0, 0.5)
+	_chunk(b, Chunk.Kind.ROOF, 1, Vector3(2.6, 0.4, 2.6), Vector3(0, h + 0.6, 0), Palette.BARREL, 3.0, 0.8)   # crown block
+	_chunk(b, Chunk.Kind.DECOR, 0, Vector3(1.2, 2.2, 1.6), Vector3(0, 1.6, 3.2), Palette.ARMY_PANTS, 2.0, 0.8)   # doghouse
+	stats["buildings"] = int(stats["buildings"]) + 1
+	if rng.randf() < 0.5:
+		world.add_child(Barrel.create(pos + Vector3(-3.4, 0, 2.6)))
+		stats["barrels"] = int(stats["barrels"]) + 1
+
+
+## Flare stack: a tall pipe with a flame on top. Steel, doesn't burn.
+static func _flare(world: Node3D, pos: Vector3) -> void:
+	var stack := _prop(world, Vector3(0.5, 9.0, 0.5), pos + Vector3(0, 4.5, 0), Palette.SCORCH, 4.0, 1.2, false)
+	var tip := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(0.9, 0.5, 0.9)
+	tip.mesh = tm
+	tip.position = Vector3(0, 4.6, 0)
+	tip.material_override = NightLights.lit_mat()
+	stack.add_child(tip)
+	var f := FirePool.make_flame(1.2)
+	if f:
+		stack.add_child(f)
+		f.position = Vector3(0, 4.9, 0)
 
 
 ## The border of a big airport: hangars (some with AA), warehouses, factories

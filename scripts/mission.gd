@@ -60,6 +60,13 @@ const TIERS: Array[Dictionary] = [
 		"hesco": true, "tank": true,
 	},
 	{
+		# Oil field (Joey, 2026-11-02): 160 m, four leases split by a road cross,
+		# each with its own pipeline to its own tank battery so one race takes a
+		# quadrant, not the map. Work camps are the bases, site offices the compounds.
+		"name": "OIL FIELD", "recipe": "oilfield", "size": 2,
+		"hvt_count": 3, "bases": 4, "depots": 4, "gunship": true, "apc": true, "tankers": true,
+	},
+	{
 		# Airport: runway + apron airside, terminal / hangars / fuel farm / ATC
 		# landside; airliners as fuel targets, traffic overhead, bowsers on the
 		# service road. `planes` = airliners parked at the start.
