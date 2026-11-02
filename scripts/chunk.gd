@@ -46,6 +46,8 @@ func release(impulse: Vector3 = Vector3.ZERO) -> void:
 	if released:
 		return
 	released = true
+	if building:
+		building.show_chunk(self)   # back to its own meshes; the bake drops it
 	freeze = false
 	# Set velocities directly: an impulse applied in the unfreeze frame can be
 	# swallowed by Jolt (same issue as Soldier.knock), and a swallowed impulse
@@ -96,6 +98,7 @@ func ignite(fast := false) -> void:
 	burning = true
 	_fast = fast
 	if building:
+		building.show_chunk(self)   # charred piece draws itself from here on
 		building.notify_damage()
 	_burn_t = (FAST_BURN + randf() * 0.6) if fast else (10.0 + randf() * 6.0)
 	_spread_t = 0.3 if fast else 2.0

@@ -84,6 +84,7 @@ func set_night(on: bool) -> void:
 			continue
 		if not on:
 			mi.material_override = Palette.mat(Palette.GLASS)
+			_touch(mi)
 			continue
 		if not bool(mi.get_meta("occupied", true)) or not _pane_ok(mi):
 			continue
@@ -115,6 +116,7 @@ func _process(dt: float) -> void:
 			if t <= 0.0:
 				if _pane_ok(mi):
 					mi.material_override = lit_mat(bool(mi.get_meta("cool", false)))
+					_touch(mi)
 			else:
 				keep.append({"mi": mi, "t": t})
 		_pending = keep
@@ -128,6 +130,15 @@ func _process(dt: float) -> void:
 		var mi := n as MeshInstance3D
 		if mi and mi.material_override != Palette.mat(Palette.GLASS) and not _pane_ok(mi):
 			mi.material_override = Palette.mat(Palette.GLASS)
+			_touch(mi)
+
+
+## A pane baked into its building's merged mesh is drawn from the bake, so the
+## bake has to be rebuilt to show the new material (coalesced per frame).
+static func _touch(mi: MeshInstance3D) -> void:
+	var c := mi.get_parent() as Chunk
+	if c and c.building:
+		c.building.mark_dirty()
 
 
 ## A pane stays lit only while its wall is intact and its building standing.

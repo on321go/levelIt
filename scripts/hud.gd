@@ -4,6 +4,7 @@ extends CanvasLayer
 
 signal weapon_selected(index: int)
 signal new_map_requested
+signal merge_toggle_requested   # dev: per-building merged mesh on/off, same seed (perf A/B)
 signal skip_requested
 signal next_map_requested
 signal tier_cycle_requested
@@ -39,6 +40,8 @@ var _btn_drone: Button
 var _btn_recon: Button
 var _btn_scope: Button
 var _best: Label
+var _perf: Label
+var _perf_t := 0.0
 var _pips: Label
 var _pip_bar: ProgressBar
 var _toast: Label
@@ -162,6 +165,9 @@ func _ready() -> void:
 	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_best = _label(tr, "", 22, Color(1, 1, 1, 0.8))
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	# Perf readout: fps · draw calls · k primitives (previous frame).
+	_perf = _label(tr, "", 20, Color(1, 1, 1, 0.6))
+	_perf.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	# After the mission ends and the panel is dismissed, the way out stays on screen.
 	_btn_continue = _button("NEXT MAP ▶", Color("2FAF8E"), 400, 88)
@@ -327,9 +333,15 @@ func _ready() -> void:
 	Game.chain_event.connect(_on_chain)
 
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	_chain_bar.value = Game.chain_fraction()
 	_chain_bar.visible = Game.mult > 1
+	_perf_t -= dt
+	if _perf_t <= 0.0:
+		_perf_t = 0.5
+		var draws := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		var prims := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		_perf.text = "%d fps · %d draws · %dk tris" % [Engine.get_frames_per_second(), draws, prims / 1000]
 
 
 func set_weapon(i: int) -> void:
@@ -924,18 +936,26 @@ func _build_pause(root: Control) -> void:
 	row2.add_theme_constant_override("separation", 16)
 	v.add_child(row2)
 	row2.visible = DEV
-	var newmap := _button("NEW MAP", Color("6E7462"), 272, 88)
+	var newmap := _button("NEW MAP", Color("6E7462"), 176, 88)
+	newmap.add_theme_font_size_override("font_size", 22)
 	newmap.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		new_map_requested.emit())
 	row2.add_child(newmap)
-	var tierb := _button("", Color("6E7462"), 272, 88)
-	tierb.add_theme_font_size_override("font_size", 24)
+	var tierb := _button("", Color("6E7462"), 200, 88)
+	tierb.add_theme_font_size_override("font_size", 22)
 	tierb.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		tier_cycle_requested.emit())
 	row2.add_child(tierb)
 	_setting_btns["_tier"] = [tierb, "TIER"]
+	var mergeb := _button("", Color("6E7462"), 168, 88)   # perf A/B: rebuilds the same seed
+	mergeb.add_theme_font_size_override("font_size", 22)
+	mergeb.pressed.connect(func() -> void:
+		pause_requested.emit(false)
+		merge_toggle_requested.emit())
+	row2.add_child(mergeb)
+	_setting_btns["_merge"] = [mergeb, "MERGE"]
 	var howto := _button("HOW TO PLAY", Color("6E7462"), 560, 76)
 	howto.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	howto.pressed.connect(func() -> void:
@@ -989,6 +1009,9 @@ func _refresh_settings() -> void:
 		elif key == "_tier":
 			b.text = "TIER ▸  %s" % _tier_name
 			b.modulate.a = 1.0
+		elif key == "_merge":
+			b.text = "MERGE\n%s" % ("ON" if Building.merge_enabled else "OFF")
+			b.modulate.a = 1.0 if Building.merge_enabled else 0.55
 		else:
 			var on := Game.setting(key)
 			b.text = "%s\n%s" % [String(e[1]), "ON" if on else "OFF"]

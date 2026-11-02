@@ -75,6 +75,7 @@ var sniper_rounds := SNIPER_ROUNDS
 var hvt: Hvt = null              # the HVT the scope is on (or the last one)
 var hvts: Array[Hvt] = []
 var tier := Mission.first_real()  # index into Mission.TIERS; NEXT MAP after a win advances it
+var _bake_ms := 0   # last map's merged-mesh bake time (perf readout for the smoke test)
 var _hints_shown: Array[String] = []
 var daily := false               # today's shared seed; best score kept per date
 var _last_success := false
@@ -122,6 +123,10 @@ func _ready() -> void:
 	add_child(hud)
 	hud.weapon_selected.connect(_on_weapon_selected)
 	hud.new_map_requested.connect(_on_new_map)
+	hud.merge_toggle_requested.connect(func() -> void:
+		Building.merge_enabled = not Building.merge_enabled
+		_regenerate(seed_value)
+		hud._refresh_settings())
 	hud.skip_requested.connect(skip_sniper)
 	Game.points_popped.connect(_on_points_popped)
 	hud.next_map_requested.connect(_on_next_map)
@@ -187,6 +192,8 @@ func _ready() -> void:
 		hud.hide_result()
 		hud.show_title(true))
 	hud.set_weapon(weapon)
+	if OS.has_environment("BIU_TIER"):   # headless: pick a tier (index into Mission.TIERS)
+		tier = clampi(int(OS.get_environment("BIU_TIER")), 0, Mission.count() - 1)
 	_regenerate(randi())
 	hud.show_title(true)
 	if OS.has_environment("BIU_SMOKE"):
@@ -204,6 +211,9 @@ func _smoke_test() -> void:
 			tgt = (n as Node3D).global_position
 			break
 	print("[smoke] target ", tgt, " buildings ", buildings_total)
+	var bs0 := _bake_stats()
+	print("[smoke] bake: ", bs0["baked"], " of ", bs0["buildings"], " buildings baked, ", bs0["hidden"], "/", bs0["chunks"],
+			" chunks in bakes (", bs0["meshes"], " mesh instances replaced), ", bs0["verts"], " verts, lit surfaces ", bs0["lit"], ", bake took ", _bake_ms, " ms")
 	var t0 := Game.score
 	await get_tree().create_timer(0.5).timeout
 	for n in get_tree().get_nodes_in_group("aa"):   # measure the payloads, not the map's AA
@@ -219,7 +229,11 @@ func _smoke_test() -> void:
 	for c in get_tree().get_nodes_in_group("chunks"):
 		if (c as Chunk).burning:
 			burning += 1
-	print("[smoke] burning chunks after thermite: ", burning)
+	var burning_hidden := 0
+	for c in get_tree().get_nodes_in_group("chunks"):
+		if (c as Chunk).burning and not (c as Chunk).visible:
+			burning_hidden += 1
+	print("[smoke] burning chunks after thermite: ", burning, " (still hidden in a bake: ", burning_hidden, ")")
 	var glows := 0
 	for l in night._glow:
 		if l.visible:
@@ -254,6 +268,13 @@ func _smoke_test() -> void:
 		await get_tree().create_timer(0.5).timeout
 		waited += 0.5
 	print("[smoke] rover: ", rover_end[0], " after ", waited, "s, launched ", rover != null, " score ", Game.score - t0, " down ", buildings_down)
+	# Tomahawk on the target: the collapse must drop the whole building out of its bake.
+	var down0 := buildings_down
+	explode(tgt + Vector3(0, 0.5, 0), 7.0, 1.0)
+	await get_tree().create_timer(1.0).timeout
+	var bs1 := _bake_stats()
+	print("[smoke] bake after tomahawk: collapsed ", buildings_down - down0, ", ", bs1["baked"], " baked, ", bs1["hidden"], "/", bs1["chunks"],
+			" chunks in bakes, collapsed-but-still-baked ", bs1["stale"], ", released-but-hidden ", bs1["released_hidden"])
 	var g := GunRun.launch(self, tgt + Vector3(-14, 0, 10), tgt + Vector3(14, 0, 10))
 	g.strafe.connect(_strafe_hit)
 	g.downed.connect(_on_gunrun_downed)
@@ -344,7 +365,39 @@ func _smoke_test() -> void:
 			break
 		await get_tree().create_timer(1.0).timeout
 	print("[smoke] night: ", lit_n, " of ", panes, " panes lit, ", beams, " headlight beams, spots ", Vehicle._spots_on)
+	await get_tree().process_frame
+	var bs2 := _bake_stats()
+	print("[smoke] bake at night: ", bs2["lit"], " of ", bs2["baked"], " bakes carry a lit-pane surface (dirty ", bs2["dirty"], ")")
 	get_tree().quit()
+
+
+func _bake_stats() -> Dictionary:
+	var r := {"buildings": 0, "baked": 0, "chunks": 0, "hidden": 0, "verts": 0, "lit": 0, "stale": 0, "released_hidden": 0, "dirty": 0, "meshes": 0}
+	for n in get_tree().get_nodes_in_group("buildings"):
+		var b := n as Building
+		if b == null:
+			continue
+		r["buildings"] = int(r["buildings"]) + 1
+		r["chunks"] = int(r["chunks"]) + b.chunks.size()
+		r["hidden"] = int(r["hidden"]) + b.baked_count()
+		if b._bake_dirty:
+			r["dirty"] = int(r["dirty"]) + 1
+		for c in b.chunks:
+			if not is_instance_valid(c):
+				continue
+			if c.released and not c.visible:
+				r["released_hidden"] = int(r["released_hidden"]) + 1
+			r["meshes"] = int(r["meshes"]) + c.find_children("*", "MeshInstance3D", true, false).size()
+		if b._baked and b._baked.visible:
+			r["baked"] = int(r["baked"]) + 1
+			if b.is_collapsed:
+				r["stale"] = int(r["stale"]) + 1
+			var am := b._baked.mesh as ArrayMesh
+			if am.get_surface_count() > 1:
+				r["lit"] = int(r["lit"]) + 1
+			for si in am.get_surface_count():
+				r["verts"] = int(r["verts"]) + am.surface_get_array_len(si)
+	return r
 
 
 # ---------------------------------------------------------------- setup
@@ -437,6 +490,7 @@ func _regenerate(new_seed: int) -> void:
 	var m := Mission.tier(tier)
 	var stats: Dictionary = WorldGen.generate(world, rng, fire_grid, WORLD, m)
 	buildings_total = int(stats["buildings"])
+	_bake_ms = int(stats.get("bake_ms", 0))
 	buildings_down = 0
 	for b in get_tree().get_nodes_in_group("buildings"):
 		if b is Building:

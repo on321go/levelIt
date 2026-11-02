@@ -275,6 +275,13 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			var esc := Squad.create(world, cover, hp + Vector3(0, 0, 3.0), 4, hp)
 			esc.escort_target = h
 			stats["soldiers"] = int(stats["soldiers"]) + esc.members.size()
+	# Perf: one merged mesh per standing building (see Building.bake).
+	var t_bake := Time.get_ticks_msec()
+	for n in world.get_tree().get_nodes_in_group("buildings"):
+		var b := n as Building
+		if b and Building.merge_enabled:
+			b.bake()
+	stats["bake_ms"] = Time.get_ticks_msec() - t_bake
 	return stats
 
 
