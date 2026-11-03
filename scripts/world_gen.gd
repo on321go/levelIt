@@ -49,12 +49,11 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	if recipe == "trench":
 		# A grid the attack zig-zags through (vehicles route via the crossings),
 		# plus the one lane (x = half − 20) that gets through the berm.
-		if half < 70.0:
-			road_xs = [-20.0, 0.0, 20.0]
-			road_zs = [-20.0, 0.0, 20.0]
-		else:
-			road_xs = [-40.0, 0.0, 40.0, half - 20.0]
-			road_zs = [-40.0, 0.0, 40.0]
+		var g := roundf(half * 0.5 / 10.0) * 10.0   # grid pitch: 20 / 30 / 40 for 80 / 120 / 160 m
+		road_xs = [-g, 0.0, g]
+		road_zs = [-g, 0.0, g]
+		if not is_equal_approx(g, half - 20.0):
+			road_xs.append(half - 20.0)   # the lane into the operatives' corner
 	elif recipe == "oilfield":
 		road_xs = [0.0]   # the cross: four leases, and the roads are firebreaks
 		road_zs = [0.0]
@@ -108,7 +107,7 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var fuel_farms := 0
 	var plant_cells: Array[Vector3] = []   # 2×2 cells taken by the power plant (big airport)
 	if recipe == "trench":
-		_trench_field(world, rng, fg, cover, roads, half, stats, int(mission.get("pool", 90)))
+		_trench_field(world, rng, fg, cover, roads, half, stats, int(mission.get("pool", 90)), house_lots, open_lots)
 	if recipe == "oilfield":
 		for sx: float in [-1.0, 1.0]:
 			for sz: float in [-1.0, 1.0]:
@@ -707,8 +706,8 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 ## Sized from `half`: 40 = the trial (one muster, two routes); 80 = the real
 ## thing (three musters, four routes, four trucks).
 static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, roads: RoadNet,
-		half: float, stats: Dictionary, pool: int) -> void:
-	var big := half >= 70.0
+		half: float, stats: Dictionary, pool: int, house_lots: Array[Vector3], open_lots: Array[Vector3]) -> void:
+	var big := half >= 55.0
 	var lane_x := half - 20.0
 	var berm_sum := 2.0 * half - 26.0
 	var gap := Vector3(lane_x, 0, berm_sum - lane_x)
@@ -748,7 +747,30 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 			if rng.randf() < 0.6 and absf(cx + cz) < berm_sum - 14.0:
 				world.add_child(Barrel.create(Vector3(cx + 3.2, 0, cz + 3.2)))
 				stats["barrels"] = int(stats["barrels"]) + 1
-	# Enemy positions: a barracks, AA and fuel at every muster, HESCO across the far corner.
+	# Ruins along the routes: something to fall back into, something to blow up.
+	for pth: Array[Vector3] in paths:
+		for i in range(0, pth.size() - 1):
+			if rng.randf() < 0.45:
+				var a: Vector3 = pth[i]
+				var side := Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized()
+				var lot := a + side * 11.0
+				lot = Vector3(roundf(lot.x / 10.0) * 10.0 - 5.0, 0, roundf(lot.z / 10.0) * 10.0 - 5.0)
+				if absf(lot.x) > half - 8.0 or absf(lot.z) > half - 8.0 or absf(lot.x + lot.z) > berm_sum - 16.0:
+					continue
+				if lot.distance_to(a) < 7.0:
+					continue
+				var on_road := false
+				for rx in roads.xs:
+					if absf(lot.x - rx) < 6.0:
+						on_road = true
+				for rz in roads.zs:
+					if absf(lot.z - rz) < 6.0:
+						on_road = true
+				if on_road:
+					continue
+				_structure(world, rng, fg, cover, lot, RUIN if rng.randf() < 0.7 else BARRACKS, false, stats)
+	# Enemy positions: a hamlet, AA and fuel at every muster, HESCO across the far corner;
+	# the captain's HQ bunker (the HVT) at the main muster with his LZ behind it.
 	var director := TrenchDirector.create(world, rng, cover, pool)
 	director.paths = paths
 	director.path_musters = path_musters
@@ -757,10 +779,16 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 	director.half = half
 	for m in musters:
 		var out := Vector3(m.x, 0, m.z).normalized()   # away from the centre
-		_structure(world, rng, fg, cover, m - out * 2.0 + Vector3(-out.z, 0, out.x) * 9.0, BARRACKS, false, stats)
+		var right := Vector3(-out.z, 0, out.x)
+		_structure(world, rng, fg, cover, m - out * 2.0 + right * 9.0, BARRACKS, false, stats)
+		_structure(world, rng, fg, cover, m - out * 2.0 - right * 9.0, WAREHOUSE if rng.randf() < 0.5 else BARRACKS, false, stats)
 		world.add_child(AaTurret.create(m - out * 4.0))
-		world.add_child(Barrel.create(m - out * 7.0 - Vector3(-out.z, 0, out.x) * 6.0, 1.4))
-		stats["barrels"] = int(stats["barrels"]) + 1
+		_tank_farm(world, rng, fg, cover, m + out * 6.0 + right * 9.0, stats)
+	var hq := musters[0] + Vector3(-4.0, 0, -4.0)
+	_structure(world, rng, fg, cover, hq, HQ, false, stats)
+	house_lots.append(hq)
+	var lz := musters[0] + Vector3(16.0, 0, 16.0)
+	open_lots.append(lz)
 	_diagonal_wall(world, cover, -berm_sum + 4.0, [Vector3(-half + 10.0, 0, -half + 24.0), Vector3(-half + 24.0, 0, -half + 10.0)],
 			Palette.SANDBAG.darkened(0.08), 0.9, half)
 	# Motor pools: trucks parked on the roads by each muster (the corner gets two, one an APC).
@@ -774,11 +802,13 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 		v._t = 999.0
 		director.trucks.append(v)
 	# Your berm: a diagonal sandbag line across the near corner, open only at the lane.
-	_diagonal_wall(world, cover, berm_sum, [gap], Palette.SANDBAG, 0.7, half)
+	# The director lets close squads shoot it to pieces.
+	director.berm = _diagonal_wall(world, cover, berm_sum, [gap], Palette.SANDBAG, 0.7, half)
 	for s: float in [-1.0, 1.0]:
 		var hp := gap + Vector3(s * 3.6, 0.45, -1.5)
 		var box := _prop(world, Vector3(1.2, 0.9, 0.9), hp, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
 		cover.add(hp + Vector3(0, -0.45, 1.2), box)
+		director.berm.append(box)
 	world.add_child(Barrel.create(gap + Vector3(0, 0, -3.5)))
 	stats["barrels"] = int(stats["barrels"]) + 1
 	# The operatives, together behind the berm.
@@ -809,8 +839,9 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 		op.add_child(tag)
 		director.operatives.append(op)
 		director.op_names.append(names[i])
-	_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-1, 0.25, -4.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
-	_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-4.5, 0.25, -1), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
+	director.berm.append(_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-1, 0.25, -4.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25))
+	director.berm.append(_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-4.5, 0.25, -1), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25))
+	director._berm_total = maxi(director.berm.size(), 1)
 	stats["director"] = director
 
 
@@ -890,7 +921,8 @@ static func _trench(world: Node3D, fg: FireGrid, cover: CoverRegistry, c: Vector
 
 
 ## Sandbag/HESCO wall along the diagonal x + z = `sum`, blocks every 1.6 m, open within 4.5 m of each gap.
-static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps: Array[Vector3], color: Color, h: float, half: float) -> void:
+static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps: Array[Vector3], color: Color, h: float, half: float) -> Array[Chunk]:
+	var out: Array[Chunk] = []
 	var t := -(half - 4.0)
 	while t <= half - 4.0:
 		var p := Vector3((sum * 0.5) + t, h * 0.5, (sum * 0.5) - t)
@@ -905,6 +937,8 @@ static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps
 			continue
 		var box := _prop(world, Vector3(2.0, h, 0.7), p, color, 3.0, 1.1, false, PI * 0.25)
 		cover.add(Vector3(p.x, 0, p.z) + Vector3(0.8, 0, 0.8), box)
+		out.append(box)
+	return out
 
 
 ## One oil lease: a quadrant centred on `q` (`r` = half its side). Five
@@ -1415,6 +1449,12 @@ const ATC := {   # control tower: narrow, tall, glazed every floor
 	"roof": "flat", "windows": "band", "chimney": "", "hp": 1.2,
 	"pillar": 0.5, "wall_t": 0.3, "yard": "concrete", "civ": Vector2i(0, 1), "barrels": 0.0,
 	"walls": [Color("E8E2D6"), Color("8FA3AD")], "roofs": [Color("3F4A52")],
+}
+const RUIN := {   # shelled farm building: cheap walls, nothing in the yard, a drum or two
+	"w": Vector2(4.6, 6.4), "d": Vector2(3.8, 5.4), "floors2": 0.0, "floor_h": FLOOR_H,
+	"roof": "flat", "windows": true, "chimney": "", "hp": 0.7,
+	"pillar": PILLAR, "wall_t": WALL_T, "yard": "gravel", "civ": Vector2i(0, 0), "barrels": 0.35,
+	"walls": [Color("B9AE9C"), Color("A9A58F"), Color("8C8A6E")], "roofs": [Color("5E5A55"), Color("6E7462")],
 }
 const BUNKER := {
 	"w": Vector2(5.6, 6.4), "d": Vector2(4.6, 5.2), "floors2": 0.0, "floor_h": 2.2,

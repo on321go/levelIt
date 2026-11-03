@@ -13,15 +13,24 @@ signal held
 signal breached
 signal operative_lost(name: String)
 
-const WAVE_T := Vector2(14.0, 20.0)     # seconds between waves
+const WAVE_T := Vector2(11.0, 16.0)     # seconds between waves
 const FIRST_WAVE := 6.0
-const SQUAD_N := Vector2i(4, 6)
+const SQUAD_N := Vector2i(5, 7)
 const TAKE_R := 4.5                     # an enemy this close to an operative takes him
 const HELI_EVERY := 3                   # every Nth wave comes by helicopter
 const GUNSHIP_T := Vector2(40.0, 60.0)  # seconds between air support visits
 const GUNSHIP_STAY := 26.0
+const FOOT_CHANCE := 0.5                # a wave also sends a squad on foot from another muster
+const FIRE_RANGE := 26.0                # squads this close to the berm shoot at it
+const FIRE_T := 1.4                     # seconds between volleys per squad
+const TAKE_R_MAX := 9.0                 # the reach grows as the berm is shot away
 
 var reserves := 90
+var captain_down := false               # the HVT is dead: waves slow, no more air support
+var berm: Array[Chunk] = []             # the operatives' sandbags (shot at from close range)
+var _berm_total := 1
+var take_r := TAKE_R
+var _fire_t := 0.0
 var paths: Array = []                   # Array[Array[Vector3]]: trench anchors muster → berm gap, one per route
 var path_musters: Array[Vector3] = []   # where each route's squads muster (far corner / far edges)
 var base_pos := Vector3(-30, 0, -30)    # the main muster (front meter's zero)
@@ -79,6 +88,12 @@ func _wave() -> void:
 	if reserves <= 0 or paths.is_empty():
 		return
 	waves += 1
+	# Flood the roads: sometimes a second squad walks in from another muster.
+	if _rng.randf() < FOOT_CHANCE and reserves > 8:
+		var pj := _rng.randi() % paths.size()
+		var pth: Array[Vector3] = paths[pj]
+		var mj: Vector3 = path_musters[pj] if pj < path_musters.size() else base_pos
+		_spawn_squad(mj + Vector3(_rng.randf_range(-4.0, 4.0), 0, _rng.randf_range(-4.0, 4.0)), mini(_rng.randi_range(SQUAD_N.x, SQUAD_N.y), reserves), pth, 0)
 	var pi := _rng.randi() % paths.size()
 	var path: Array[Vector3] = paths[pi]
 	var muster: Vector3 = path_musters[pi] if pi < path_musters.size() else base_pos
@@ -150,6 +165,55 @@ func _riding() -> bool:
 	return false
 
 
+## Squads near the berm shoot it: tracers, and the sandbags take damage until
+## they fly. Every bag lost widens the reach at which the operatives can be taken.
+func _shoot_berm() -> void:
+	var alive: Array[Chunk] = []
+	for c in berm:
+		if is_instance_valid(c) and not c.released:
+			alive.append(c)
+	take_r = lerpf(TAKE_R, TAKE_R_MAX, 1.0 - float(alive.size()) / float(_berm_total))
+	if alive.is_empty() or operatives.is_empty():
+		return
+	var goal := operatives[0].global_position
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s == null or not s.trench or s.state == Squad.State.MOUNTED or s.state == Squad.State.BOARDING:
+			continue
+		if s.anchor.distance_to(goal) > FIRE_RANGE:
+			continue
+		var shooters := s._alive()
+		if shooters.is_empty():
+			continue
+		var who: Soldier = shooters[_rng.randi() % shooters.size()]
+		var target: Chunk = alive[0]   # the squad works on the bag nearest its position
+		for c in alive:
+			if c.global_position.distance_to(s.anchor) < target.global_position.distance_to(s.anchor):
+				target = c
+		_tracer(who.global_position + Vector3(0, 1.0, 0), target.global_position + Vector3(_rng.randf_range(-0.6, 0.6), 0.3, _rng.randf_range(-0.6, 0.6)))
+		target.damage(0.4, who.global_position, 0.5)
+
+
+func _tracer(from: Vector3, to: Vector3) -> void:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.05, 0.05, from.distance_to(to))
+	m.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.85, 0.5)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.material_override = mat
+	world.add_child(m)
+	m.look_at_from_position((from + to) * 0.5, to, Vector3.UP)
+	get_tree().create_timer(0.07, true, false, true).timeout.connect(m.queue_free)
+	Sfx.play("crack", -18.0, 0.2)
+
+
+## The captain is dead: the attack loses its head — waves come at half pace, no more air support.
+func on_captain_killed() -> void:
+	captain_down = true
+
+
 ## Where the fight is: the lead squad's anchor (or the base).
 func _front_pos() -> Vector3:
 	var best: Squad = null
@@ -165,8 +229,12 @@ func _process(dt: float) -> void:
 		return
 	_wave_t -= dt
 	if _wave_t <= 0.0:
-		_wave_t = _rng.randf_range(WAVE_T.x, WAVE_T.y)
+		_wave_t = _rng.randf_range(WAVE_T.x, WAVE_T.y) * (1.8 if captain_down else 1.0)
 		_wave()
+	_fire_t -= dt
+	if _fire_t <= 0.0:
+		_fire_t = FIRE_T
+		_shoot_berm()
 	# Air support: a gunship orbits the front for a while, then leaves.
 	if gunship and is_instance_valid(gunship) and not gunship.is_destroyed and not gunship.leaving:
 		_gun_stay -= dt
@@ -174,7 +242,7 @@ func _process(dt: float) -> void:
 			gunship.leave()
 	else:
 		_gun_t -= dt
-		if _gun_t <= 0.0 and reserves > 0:
+		if _gun_t <= 0.0 and reserves > 0 and not captain_down:
 			_gun_t = _rng.randf_range(GUNSHIP_T.x, GUNSHIP_T.y)
 			_gun_stay = GUNSHIP_STAY
 			gunship = Gunship.create_patrol(_front_pos())
@@ -191,7 +259,7 @@ func _process(dt: float) -> void:
 		for n in get_tree().get_nodes_in_group("soldiers"):
 			var s := n as Soldier
 			if s and s.role == Soldier.Role.MILITARY and not s.down and not s.hold_post and not s.mounted \
-					and s.global_position.distance_to(op.global_position) < TAKE_R:
+					and s.global_position.distance_to(op.global_position) < take_r:
 				var away := op.global_position - s.global_position
 				away.y = 0.0
 				op.knock(away.normalized() * 6.0 + Vector3.UP * 7.0)

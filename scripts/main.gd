@@ -442,7 +442,8 @@ func _smoke_test() -> void:
 func _smoke_trench() -> void:
 	var d := director
 	print("[smoke] trench: director ", d != null, " routes ", d.paths.size() if d else -1, " reserves ", d.reserves if d else -1,
-			" operatives ", d.operatives.size() if d else -1, " trucks ", d.trucks.size() if d else -1, " load: ", _load_line())
+			" operatives ", d.operatives.size() if d else -1, " trucks ", d.trucks.size() if d else -1, " berm bags ", d.berm.size() if d else -1,
+			" captain ", hvts.size(), " buildings ", buildings_total, " load: ", _load_line())
 	if d == null:
 		return
 	# 1. Waves come, the front creeps toward the corner.
@@ -494,6 +495,32 @@ func _smoke_trench() -> void:
 	d._gun_stay = 0.5
 	await get_tree().create_timer(6.5).timeout
 	print("[smoke] trench gunship: came ", came, " gone after its stay ", not is_instance_valid(g))
+	# 4b. The berm gets shot: a squad parked within range chews the sandbags; the reach grows.
+	var bags0 := 0
+	for c in d.berm:
+		if is_instance_valid(c) and not c.released:
+			bags0 += 1
+	var shooters := Squad.create(world, cover_registry(), d.operatives[0].global_position + Vector3(-14, 0, -14), 6, Vector3.ZERO)
+	shooters.trench = true
+	shooters.objectives = [shooters.anchor]
+	shooters.obj_i = 1
+	shooters._hold_t = 999.0
+	await get_tree().create_timer(10.0).timeout
+	var bags1 := 0
+	for c in d.berm:
+		if is_instance_valid(c) and not c.released:
+			bags1 += 1
+	print("[smoke] trench berm fire: bags ", bags0, "->", bags1, " take reach ", TrenchDirector.TAKE_R, "->", snappedf(d.take_r, 0.01))
+	for m in shooters.members:
+		if is_instance_valid(m):
+			m.knock(Vector3.UP * 5.0)
+	# 4c. The captain: kill him, the waves slow and the air support stops.
+	var cap_ok := false
+	if not hvts.is_empty():
+		hvts[0].kill(Vector3.UP * 8.0)
+		await get_tree().create_timer(0.3).timeout
+		cap_ok = d.captain_down
+	print("[smoke] trench captain: present ", not hvts.is_empty(), " killed → attack falters ", cap_ok)
 	# 5. Breach: a squad on the operatives.
 	var lost0 := d.lost
 	var sq := Squad.create(world, cover_registry(), d.operatives[0].global_position + Vector3(0, 0, -2.0), 4, Vector3.ZERO)
@@ -891,11 +918,11 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	world.add_child(fire_grid)
 	fire_grid.fire_pool = fire_pool
 	var m := Mission.tier(tier)
-	var size := int(m.get("size", 1))
+	var size := float(m.get("size", 1))
 	if OS.has_environment("BIU_SIZE"):   # headless: force the map size
-		size = clampi(int(OS.get_environment("BIU_SIZE")), 1, 4)
+		size = clampf(float(OS.get_environment("BIU_SIZE")), 1.0, 4.0)
 	if Mission.is_tutorial(tier):
-		size = 1
+		size = 1.0
 	world_size = WORLD * size
 	# 80 m → 64 tiles = 96 m: play area + ramp to the outer plane; tiled in 24 m terrain tiles.
 	fire_grid.setup(FireGrid.tiles_for(world_size), 1.5, rng, world_size * 0.5 + FireGrid.PLAY_MARGIN)
@@ -925,6 +952,10 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 			Game.haptic(90)
 			shake = maxf(shake, 0.6))
 		hud.set_front(0.0, director.reserves, 0)
+		for h in hvts:   # the captain: his death takes the head off the attack
+			h.killed.connect(func(_h: Hvt) -> void:
+				director.on_captain_killed()
+				hud.toast("CAPTAIN DOWN — THE ATTACK FALTERS", Color("E8C246")))
 	hvt = hvts[0] if not hvts.is_empty() else null
 	hvt_killed = 0
 	hvt_escaped = 0
