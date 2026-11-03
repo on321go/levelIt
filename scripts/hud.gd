@@ -82,6 +82,16 @@ var _board_keys: Array[Array] = []   # [label, key]
 var _continue_text := ""
 # Dev affordances (TIER picker, NEW MAP) show in debug builds and the editor only.
 static var DEV := OS.is_debug_build() or OS.has_feature("editor")
+
+## iOS system colours (light): the HUD's buttons use these so they read like
+## native controls (Joey, 2026-11-03). Weapons run cold → hot by cost.
+const IOS := {
+	"red": Color("FF3B30"), "orange": Color("FF9500"), "yellow": Color("FFCC00"),
+	"green": Color("34C759"), "mint": Color("00C7BE"), "teal": Color("30B0C7"),
+	"cyan": Color("32ADE6"), "blue": Color("007AFF"), "indigo": Color("5856D6"),
+	"purple": Color("AF52DE"), "pink": Color("FF2D55"), "gray": Color("8E8E93"),
+}
+
 var _line: Line2D
 var _line_cap: Line2D
 var _mb := 28.0   # bottom margin incl. the device safe area (home indicator)
@@ -119,7 +129,7 @@ func _ready() -> void:
 	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tlp.add_child(tl)
 	_score = _label(tl, "0", 52, Color.WHITE)
-	_locked = _label(tl, "", 22, Color("E8C246"))
+	_locked = _label(tl, "", 22, IOS["yellow"])
 	_locked.visible = false
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -173,7 +183,7 @@ func _ready() -> void:
 	_perf.visible = DEV
 
 	# After the mission ends and the panel is dismissed, the way out stays on screen.
-	_btn_continue = _button("NEXT MAP ▶", Color("2FAF8E"), 400, 88)
+	_btn_continue = _button("NEXT MAP ▶", IOS["green"], 400, 88)
 	_btn_continue.position = Vector2(margin, top + 140)
 	_btn_continue.visible = false
 	_btn_continue.pressed.connect(func() -> void: next_map_requested.emit())
@@ -208,7 +218,7 @@ func _ready() -> void:
 	_rampage.offset_bottom = top + 300
 	_rampage.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_rampage.visible = false
-	_toast = _label(root, "", 44, Color("E8C246"))
+	_toast = _label(root, "", 44, IOS["yellow"])
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_toast.anchor_left = 0.0
 	_toast.anchor_right = 1.0
@@ -245,16 +255,16 @@ func _ready() -> void:
 	ord.alignment = BoxContainer.ALIGNMENT_CENTER
 	ord.add_theme_constant_override("separation", 12)
 	bottom.add_child(ord)
-	_btn_hellfire = _button("HELLFIRE ◆1", Color("3F72E0"))
+	_btn_hellfire = _button("HELLFIRE ◆1", IOS["blue"])
 	_btn_hellfire.pressed.connect(_on_hellfire)
 	ord.add_child(_btn_hellfire)
-	_btn_howitzer = _button("ROVER ◆2", Color("6A5ACD"))
+	_btn_howitzer = _button("ROVER ◆2", IOS["indigo"])
 	_btn_howitzer.pressed.connect(func() -> void: weapon_selected.emit(4))
 	ord.add_child(_btn_howitzer)
-	_btn_gunrun = _button("GUN RUN ◆3", Color("B8742F"))
+	_btn_gunrun = _button("GUN RUN ◆3", IOS["purple"])
 	_btn_gunrun.pressed.connect(func() -> void: weapon_selected.emit(5))
 	ord.add_child(_btn_gunrun)
-	_btn_tomahawk = _button("TOMAHAWK ◆4", Color("E8473A"))
+	_btn_tomahawk = _button("TOMAHAWK ◆4", IOS["red"])
 	_btn_tomahawk.pressed.connect(_on_tomahawk)
 	ord.add_child(_btn_tomahawk)
 
@@ -273,16 +283,16 @@ func _ready() -> void:
 	sup.alignment = BoxContainer.ALIGNMENT_CENTER
 	sup.add_theme_constant_override("separation", 12)
 	bottom.add_child(sup)
-	_btn_drone = _button("DRONE", Color("3F6E91"))
+	_btn_drone = _button("DRONE", IOS["cyan"])
 	_btn_drone.pressed.connect(_on_drone)
 	sup.add_child(_btn_drone)
-	_btn_thermite = _button("THERMITE", Color("C9602A"))
-	_btn_thermite.pressed.connect(func() -> void: weapon_selected.emit(6))
-	sup.add_child(_btn_thermite)
-	_btn_recon = _button("RECON", Color("5FA8B8"))
+	_btn_recon = _button("RECON", IOS["mint"])
 	_btn_recon.pressed.connect(func() -> void: weapon_selected.emit(3))
 	sup.add_child(_btn_recon)
-	_btn_scope = _button("SCOPE ◆1", Color("7A5FB8"))
+	_btn_thermite = _button("THERMITE", IOS["orange"])
+	_btn_thermite.pressed.connect(func() -> void: weapon_selected.emit(6))
+	sup.add_child(_btn_thermite)
+	_btn_scope = _button("SCOPE ◆1", IOS["pink"])
 	_btn_scope.pressed.connect(func() -> void: scope_requested.emit())
 	sup.add_child(_btn_scope)
 
@@ -416,7 +426,7 @@ func set_best(b: int) -> void:
 	_best.text = ("BEST %s" % _fmt(b)) if b > 0 else ""
 
 
-func toast(text: String, color := Color("E8C246")) -> void:
+func toast(text: String, color := IOS["yellow"]) -> void:
 	_toast.text = text
 	_toast.add_theme_color_override("font_color", color)
 	_toast.modulate.a = 1.0
@@ -599,7 +609,7 @@ func _build_scope(root: Control) -> void:
 	_rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# Leaves the scope but keeps bullet-time: for when a roof is in the way.
-	var skip := _button("BOMBS", Color("E8742F"), 260, 100)
+	var skip := _button("BOMBS", IOS["orange"], 260, 100)
 	skip.anchor_left = 0.5
 	skip.anchor_right = 0.5
 	skip.anchor_top = 1.0
@@ -696,15 +706,15 @@ func _build_result(root: Control) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
 	v.add_child(row)
-	var again := _button("NEXT MAP", Color("3F72E0"))
+	var again := _button("NEXT MAP", IOS["blue"])
 	again.pressed.connect(func() -> void: next_map_requested.emit())
 	_btn_next = again
 	row.add_child(again)
-	var keep := _button("KEEP WRECKING", Color("6E7462"))
+	var keep := _button("KEEP WRECKING", IOS["gray"])
 	keep.custom_minimum_size = Vector2(260, 76)
 	keep.pressed.connect(hide_result)
 	row.add_child(keep)
-	var garage := _button("GARAGE", Color("3F8FA8"))
+	var garage := _button("GARAGE", IOS["blue"])
 	garage.custom_minimum_size = Vector2(200, 76)
 	garage.pressed.connect(func() -> void: show_shop("garage"))
 	row.add_child(garage)
@@ -743,7 +753,7 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 		_result_title.text = "HVT ESCAPED" if total == 1 else "ALL TARGETS ESCAPED"
 	else:
 		_result_title.text = "TARGETS %d/%d" % [killed, total]
-	_result_title.add_theme_color_override("font_color", Color("E8C246") if levelled else (Color("2FAF8E") if success else (Color("E8A33A") if killed > 0 else Color("E8473A"))))
+	_result_title.add_theme_color_override("font_color", IOS["yellow"] if levelled else (IOS["green"] if success else (Color("E8A33A") if killed > 0 else Color("E8473A"))))
 	if journey != "":
 		_result_body.text = "SECTOR SCORE  %s\nRUN TOTAL  %s\nWRECKED  %d%%" % [_fmt(sector_score), _fmt(score), int(round(wreck * 100.0))]
 	else:
@@ -836,7 +846,7 @@ func _build_shop(root: Control) -> void:
 	_shop_rows.add_theme_constant_override("separation", 14)
 	_shop_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_shop_rows)
-	var close := _button("CLOSE", Color("6E7462"))
+	var close := _button("CLOSE", IOS["gray"])
 	close.custom_minimum_size = Vector2(220, 76)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(close_shop)
@@ -894,7 +904,7 @@ func _fill_shop() -> void:
 			btn_text = ("ACTIVE" if key == "rampage" else "OWNED") if owned else ("BUY  %s" % _fmt(cost))
 			can = not owned and Game.score >= cost
 		_label(col, sub, 22, Color(1, 1, 1, 0.65))
-		var b := _button(btn_text, Color("3F72E0") if garage else Color("C9602A"), 300, 88)
+		var b := _button(btn_text, IOS["blue"] if garage else IOS["orange"], 300, 88)
 		b.disabled = not can
 		b.modulate.a = 1.0 if can else 0.45
 		var k := key
@@ -935,7 +945,7 @@ func _build_pause(root: Control) -> void:
 	var title := _label(v, "PAUSED", 44, Color.WHITE)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var resume := _button("RESUME", Color("2FAF8E"), 560, 104)
+	var resume := _button("RESUME", IOS["green"], 560, 104)
 	resume.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	resume.pressed.connect(func() -> void: pause_requested.emit(false))
 	v.add_child(resume)
@@ -944,14 +954,14 @@ func _build_pause(root: Control) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
 	v.add_child(row)
-	var garage := _button("GARAGE", Color("3F8FA8"), 272, 96)
+	var garage := _button("GARAGE", IOS["blue"], 272, 96)
 	garage.pressed.connect(func() -> void: show_shop("garage"))
 	row.add_child(garage)
-	var boost := _button("BOOST", Color("C9602A"), 272, 96)
+	var boost := _button("BOOST", IOS["orange"], 272, 96)
 	boost.pressed.connect(func() -> void: show_shop("boost"))
 	row.add_child(boost)
 
-	var daily := _button("", Color("8A7A2E"), 560, 88)
+	var daily := _button("", IOS["teal"], 560, 88)
 	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	daily.pressed.connect(func() -> void:
 		pause_requested.emit(false)
@@ -964,43 +974,43 @@ func _build_pause(root: Control) -> void:
 	row2.add_theme_constant_override("separation", 16)
 	v.add_child(row2)
 	row2.visible = DEV
-	var newmap := _button("NEW MAP", Color("6E7462"), 176, 88)
+	var newmap := _button("NEW MAP", IOS["gray"], 176, 88)
 	newmap.add_theme_font_size_override("font_size", 22)
 	newmap.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		new_map_requested.emit())
 	row2.add_child(newmap)
-	var tierb := _button("", Color("6E7462"), 200, 88)
+	var tierb := _button("", IOS["gray"], 200, 88)
 	tierb.add_theme_font_size_override("font_size", 22)
 	tierb.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		tier_cycle_requested.emit())
 	row2.add_child(tierb)
 	_setting_btns["_tier"] = [tierb, "TIER"]
-	var mergeb := _button("", Color("6E7462"), 168, 88)   # perf A/B: rebuilds the same seed
+	var mergeb := _button("", IOS["gray"], 168, 88)   # perf A/B: rebuilds the same seed
 	mergeb.add_theme_font_size_override("font_size", 22)
 	mergeb.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		merge_toggle_requested.emit())
 	row2.add_child(mergeb)
 	_setting_btns["_merge"] = [mergeb, "MERGE"]
-	var howto := _button("HOW TO PLAY", Color("6E7462"), 560, 76)
+	var howto := _button("HOW TO PLAY", IOS["gray"], 560, 76)
 	howto.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	howto.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		show_howto(true))
 	v.add_child(howto)
-	var boards := _button("LEADERBOARDS", Color("8A7A2E"), 560, 76)
+	var boards := _button("LEADERBOARDS", IOS["indigo"], 560, 76)
 	boards.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	boards.pressed.connect(func() -> void: show_boards())
 	v.add_child(boards)
-	var tut := _button("TUTORIAL", Color("6E7462"), 560, 76)
+	var tut := _button("TUTORIAL", IOS["gray"], 560, 76)
 	tut.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	tut.pressed.connect(func() -> void:
 		pause_requested.emit(false)
 		tutorial_requested.emit())
 	v.add_child(tut)
-	var mainmenu := _button("MAIN MENU", Color("6E7462"), 560, 76)
+	var mainmenu := _button("MAIN MENU", IOS["gray"], 560, 76)
 	mainmenu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	mainmenu.pressed.connect(func() -> void:
 		pause_requested.emit(false)
@@ -1015,7 +1025,7 @@ func _build_pause(root: Control) -> void:
 	v.add_child(row3)
 	for pair: Array in [["sound", "SOUND"], ["music", "MUSIC"], ["haptics", "HAPTICS"]]:
 		var key: String = pair[0]
-		var b := _button("", Color("3F6E91"), 176, 96)
+		var b := _button("", IOS["gray"], 176, 96)
 		b.add_theme_font_size_override("font_size", 22)
 		b.pressed.connect(func() -> void:
 			Game.set_setting(key, not Game.setting(key))
@@ -1108,18 +1118,18 @@ func _build_title(root: Control) -> void:
 	v.add_child(gap)
 	_title_sub = _label(v, "", 26, Color(1, 1, 1, 0.75))
 	_title_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var play := _button("PLAY", Color("2FAF8E"), 560, 120)
+	var play := _button("PLAY", IOS["green"], 560, 120)
 	play.add_theme_font_size_override("font_size", 44)
 	play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	play.pressed.connect(func() -> void: play_requested.emit())
 	v.add_child(play)
-	var tut := _button("TUTORIAL", Color("3F6E91"), 560, 88)
+	var tut := _button("TUTORIAL", IOS["gray"], 560, 88)
 	tut.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	tut.pressed.connect(func() -> void:
 		tutorial_requested.emit()
 		play_requested.emit())
 	v.add_child(tut)
-	var daily := _button("DAILY MAP  ☀", Color("8A7A2E"), 560, 96)
+	var daily := _button("DAILY MAP  ☀", IOS["teal"], 560, 96)
 	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	daily.pressed.connect(func() -> void:
 		if not _daily_on:
@@ -1130,13 +1140,13 @@ func _build_title(root: Control) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
 	v.add_child(row)
-	var garage := _button("GARAGE", Color("3F8FA8"), 272, 96)
+	var garage := _button("GARAGE", IOS["blue"], 272, 96)
 	garage.pressed.connect(func() -> void: show_shop("garage"))
 	row.add_child(garage)
-	var settings := _button("SETTINGS", Color("6E7462"), 272, 96)
+	var settings := _button("SETTINGS", IOS["gray"], 272, 96)
 	settings.pressed.connect(func() -> void: pause_requested.emit(true))
 	row.add_child(settings)
-	var lb := _button("LEADERBOARDS", Color("8A7A2E"), 560, 88)
+	var lb := _button("LEADERBOARDS", IOS["indigo"], 560, 88)
 	lb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	lb.pressed.connect(func() -> void: show_boards())
 	v.add_child(lb)
@@ -1201,7 +1211,7 @@ func _build_howto(root: Control) -> void:
 		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.custom_minimum_size = Vector2(840, 0)
-	var ok := _button("GOT IT", Color("2FAF8E"), 420, 104)
+	var ok := _button("GOT IT", IOS["green"], 420, 104)
 	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	ok.pressed.connect(func() -> void: show_howto(false))
 	v.add_child(ok)
@@ -1266,7 +1276,7 @@ func _build_boards(root: Control) -> void:
 			_board_keys.append([String(Mission.tier(i)["name"]), "tier:%d" % i])
 	_board_keys.append(["TODAY", "daily:" + Game.daily_date()])
 	for pair in _board_keys:
-		var b := _button(String(pair[0]), Color("3F6E91"), 0, 64)
+		var b := _button(String(pair[0]), IOS["gray"], 0, 64)
 		b.add_theme_font_size_override("font_size", 18)
 		var k: String = pair[1]
 		b.pressed.connect(func() -> void:
@@ -1277,7 +1287,7 @@ func _build_boards(root: Control) -> void:
 	_boards_rows.add_theme_constant_override("separation", 6)
 	_boards_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_boards_rows)
-	var close := _button("CLOSE", Color("6E7462"), 220, 76)
+	var close := _button("CLOSE", IOS["gray"], 220, 76)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(func() -> void: _boards.visible = false)
 	v.add_child(close)
@@ -1309,7 +1319,7 @@ func _fill_boards() -> void:
 		row.add_theme_constant_override("separation", 20)
 		_boards_rows.add_child(row)
 		var mine := int(e.get("id", -1)) == Game.run_id
-		var col := Color("E8C246") if mine else (Color.WHITE if rank <= 3 else Color(1, 1, 1, 0.8))
+		var col := IOS["yellow"] if mine else (Color.WHITE if rank <= 3 else Color(1, 1, 1, 0.8))
 		var r := _label(row, "%2d." % rank, 30, col)
 		r.custom_minimum_size = Vector2(64, 0)
 		var n := _label(row, String(e["name"]), 30, col)
@@ -1334,7 +1344,7 @@ func _build_entry(root: Control) -> void:
 	v.add_theme_constant_override("separation", 18)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	_entry.add_child(v)
-	var title := _label(v, "HIGH SCORE", 48, Color("E8C246"))
+	var title := _label(v, "HIGH SCORE", 48, IOS["yellow"])
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_entry_info = _label(v, "", 26, Color(1, 1, 1, 0.75))
 	_entry_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1349,7 +1359,7 @@ func _build_entry(root: Control) -> void:
 		col.alignment = BoxContainer.ALIGNMENT_CENTER
 		col.add_theme_constant_override("separation", 6)
 		row.add_child(col)
-		var up := _button("▲", Color("3F6E91"), 150, 96)
+		var up := _button("▲", IOS["gray"], 150, 96)
 		up.pressed.connect(func() -> void: _spin(i, -1))
 		col.add_child(up)
 		var l := _label(col, "A", 120, Color.WHITE)
@@ -1357,10 +1367,10 @@ func _build_entry(root: Control) -> void:
 		l.custom_minimum_size = Vector2(150, 150)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_entry_letters.append(l)
-		var dn := _button("▼", Color("3F6E91"), 150, 96)
+		var dn := _button("▼", IOS["gray"], 150, 96)
 		dn.pressed.connect(func() -> void: _spin(i, 1))
 		col.add_child(dn)
-	var ok := _button("OK", Color("2FAF8E"), 320, 104)
+	var ok := _button("OK", IOS["green"], 320, 104)
 	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	ok.pressed.connect(func() -> void:
 		_entry.visible = false

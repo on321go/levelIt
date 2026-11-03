@@ -60,7 +60,7 @@ var world_size := WORLD  # play-area side in metres for the current map (from th
 var buildings_total := 0
 var buildings_down := 0
 
-var weapon: Weapon = Weapon.HELLFIRE
+var weapon: Weapon = Weapon.DRONE   # new games start on the free weapon
 var cooldown := 0.0
 var cooldown_total := 1.0
 var cam_size := 90.0
@@ -1014,6 +1014,9 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	hud.set_hint("")
 	if m.has("weapon"):
 		weapon = Weapon[String(m["weapon"])]
+		hud.set_weapon(weapon)
+	elif not keep_run:   # a new game starts on the Dart; a sector change keeps your pick
+		weapon = Weapon.DRONE
 		hud.set_weapon(weapon)
 	_hint("start")
 	Game.best_for_label = Game.best(_score_key())
