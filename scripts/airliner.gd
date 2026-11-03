@@ -37,6 +37,7 @@ var _heading := Vector3(0, 0, -1)
 var _roll_dir := Vector3(1, 0, 0)
 var _roll_end := 0.0           # x (along _roll_dir) where a landing roll-out must have stopped
 var _boomed := false
+var _parts: Array[MeshInstance3D] = []   # every box of the airframe: shattered into chunks on destroy
 var _fire_t := 0.0
 var _fire_grid: FireGrid = null
 
@@ -93,6 +94,8 @@ func _box(size: Vector3, pos: Vector3, m: Material, parent: Node3D = null) -> Me
 	mi.position = pos
 	mi.material_override = m
 	(parent if parent else self).add_child(mi)
+	if parent == null and size.x * size.y * size.z > 0.2:
+		_parts.append(mi)
 	return mi
 
 
@@ -194,8 +197,6 @@ func _physics_process(dt: float) -> void:
 	if passenger and is_instance_valid(passenger) and not is_destroyed:
 		passenger.global_position = global_position + Vector3(0, 1.3, 0)
 	if is_destroyed:
-		if not _boomed and (global_position.y < 1.6 or sleeping or (global_position.y < 12.0 and linear_velocity.length() < 0.6)):
-			_boom()
 		return
 	match state:
 		State.PARKED:
@@ -340,23 +341,68 @@ func _loop_fade() -> void:
 
 # ---------------------------------------------------------------- death
 
+## Comes apart: the fuel goes up where it is (an airburst if it was flying),
+## the airframe splits into flung, burning pieces, and the wing tanks go a
+## beat later. The intact body is hidden at once and freed after the booms.
 func destroy(from: Vector3, power: float) -> void:
 	if is_destroyed:
 		return
-	var was_air := global_position.y > 2.5
 	var had_passenger := passenger
 	super.destroy(from, power)
 	state = State.GONE
+	_loop_fade()
 	if airfield and airfield.has_method("plane_lost"):
 		airfield.call("plane_lost", self)
 	if had_passenger and is_instance_valid(had_passenger):
 		had_passenger.ride_killed(global_position)
 		passenger = null
-	if not was_air:
-		get_tree().create_timer(0.55, false, false, true).timeout.connect(_boom)
+	_shatter(from, power)
+	_boom()
+	for k in 2:   # wing tanks
+		var wing := global_transform * Vector3((-1.0 if k == 0 else 1.0) * 3.2, 0.9, 0.9)
+		get_tree().create_timer(0.35 + k * 0.4, false, false, true).timeout.connect(func() -> void:
+			if is_inside_tree():
+				detonated.emit(wing, 4.2, 1.0))
+	visible = false
+	collision_layer = 0
+	collision_mask = 0
+	Game.unregister_debris(self)
+	get_tree().create_timer(1.6, false, false, true).timeout.connect(queue_free)
 
 
-## The fuel goes up: on the ground at once, in the air when the wreck lands.
+## Every airframe box becomes a loose Chunk at its own transform, thrown away
+## from the hit; about half of them burn.
+func _shatter(from: Vector3, power: float) -> void:
+	var world := get_parent()
+	for mi in _parts:
+		if not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		var size: Vector3 = (mi.mesh as BoxMesh).size
+		var c := Chunk.new()
+		c.kind = Chunk.Kind.DECOR
+		c.mass = clampf(size.x * size.y * size.z * 0.6, 0.4, 6.0)
+		c.hp = 0.5
+		c.flammable = true
+		var m := MeshInstance3D.new()
+		m.name = "Mesh"
+		m.mesh = mi.mesh
+		m.material_override = mi.material_override
+		c.add_child(m)
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = size
+		cs.shape = bs
+		c.add_child(cs)
+		world.add_child(c)
+		c.global_transform = mi.global_transform
+		var dir := c.global_position - from
+		dir.y = absf(dir.y) + 1.8
+		c.release(dir.normalized() * (3.0 + power * 3.0) * c.mass + Vector3(randf_range(-1, 1), randf_range(0.5, 2.0), randf_range(-1, 1)) * c.mass)
+		if randf() < 0.5:
+			c.ignite()
+
+
+## The fuel goes up where the plane is.
 func _boom() -> void:
 	if _boomed or not is_inside_tree():
 		return
