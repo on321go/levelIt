@@ -47,8 +47,14 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
 	if recipe == "trench":
-		road_xs = [-20.0, 0.0, 20.0]   # a 3×3 grid: the attack zig-zags, vehicles route via the crossings
-		road_zs = [-20.0, 0.0, 20.0]
+		# A grid the attack zig-zags through (vehicles route via the crossings),
+		# plus the one lane (x = half − 20) that gets through the berm.
+		if half < 70.0:
+			road_xs = [-20.0, 0.0, 20.0]
+			road_zs = [-20.0, 0.0, 20.0]
+		else:
+			road_xs = [-40.0, 0.0, 40.0, half - 20.0]
+			road_zs = [-40.0, 0.0, 40.0]
 	elif recipe == "oilfield":
 		road_xs = [0.0]   # the cross: four leases, and the roads are firebreaks
 		road_zs = [0.0]
@@ -692,73 +698,83 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 		world.add_child(AaTurret.create(Vector3(sx * (half - 6.0), 0, Airfield.APRON_Z + 4.0)))
 
 
-## The trench line (80 m trial). Diagonal: the enemy base is the far corner
-## (−x, −z — screen top), your three operatives are the near corner (+x, +z —
-## screen bottom, where the drones come from). A 3×3 road grid between them;
-## one lane (the x = 20 road) gets through your berm. Two zig-zag routes of
-## dug trenches lead from the base to that gap; every wave is delivered by
-## truck or helicopter to the trench one past the front. TrenchDirector runs
-## the attack.
+## The trench line. Diagonal: the enemy musters along the far edges (−x, −z —
+## screen top), your three operatives are the near corner (+x, +z — screen
+## bottom, where the drones come from). A road grid between them; one lane
+## (x = half − 20) gets through your berm. Zig-zag routes of dug trenches lead
+## from every muster point to that gap; every wave is delivered by truck or
+## helicopter to the trench one past the front. TrenchDirector runs the attack.
+## Sized from `half`: 40 = the trial (one muster, two routes); 80 = the real
+## thing (three musters, four routes, four trucks).
 static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, roads: RoadNet,
 		half: float, stats: Dictionary, pool: int) -> void:
-	var base_pos := Vector3(-30, 0, -30)
-	var gap := Vector3(20, 0, 36)   # the one way through the berm
+	var big := half >= 70.0
+	var lane_x := half - 20.0
+	var berm_sum := 2.0 * half - 26.0
+	var gap := Vector3(lane_x, 0, berm_sum - lane_x)
+	var corner := Vector3(half - 10.0, 0, half - 10.0)
 	# No-man's-land: dirt, shell holes, dead trees — keep the corners clear.
-	for i in 20:
+	var k := int(half * half / 80.0)
+	for i in k:
 		var p := Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(-half + 6.0, half - 6.0))
-		if absf(p.x + p.z) > 44.0:
+		if p.x + p.z > berm_sum - 10.0 or p.x + p.z < -berm_sum + 10.0:
 			continue
 		fg.terrain.paint_rect(p, Vector2(rng.randf_range(2.5, 5.0), rng.randf_range(2.5, 5.0)), Palette.DIRT.lerp(Palette.LAND, rng.randf_range(0.1, 0.6)))
-	for i in 8:
+	for i in k / 2:
 		var p := Vector3(rng.randf_range(-half + 8.0, half - 8.0), 0, rng.randf_range(-half + 8.0, half - 8.0))
-		if absf(p.x + p.z) < 40.0:
+		if absf(p.x + p.z) < berm_sum - 14.0:
 			fg.crater(p, rng.randf_range(2.5, 4.5))
-	for i in 6:
+	for i in k / 3:
 		var p := Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(-half + 6.0, half - 6.0))
-		if absf(p.x + p.z) < 40.0:
+		if absf(p.x + p.z) < berm_sum - 14.0:
 			_tree(world, rng, fg, p)
-	# Two zig-zag routes of trenches (centre, along-x?) from the base to the gap.
-	var route_a: Array = [[Vector3(-14, 0, -24), true], [Vector3(-8, 0, -12), false], [Vector3(12, 0, -6), true],
-			[Vector3(14, 0, 8), false], [Vector3(26, 0, 12), true], [Vector3(24, 0, 26), false]]
-	var route_b: Array = [[Vector3(-24, 0, -14), false], [Vector3(-12, 0, -8), true], [Vector3(-6, 0, 12), false],
-			[Vector3(8, 0, 14), true], [Vector3(12, 0, 26), false], [Vector3(28, 0, 24), true]]
+	# Musters: the far corner, and on a big map one on each far edge.
+	var musters: Array[Vector3] = [Vector3(-half + 10.0, 0, -half + 10.0)]
+	if big:
+		musters.append(Vector3(-half + 10.0, 0, 10.0))
+		musters.append(Vector3(10.0, 0, -half + 10.0))
+	# Routes: two from the corner (mirrored), one from each edge muster.
 	var paths: Array = []
-	for route: Array in [route_a, route_b]:
-		var path: Array[Vector3] = []
-		for e: Array in route:
-			var c: Vector3 = e[0]
-			var along_x: bool = e[1]
-			_trench(world, fg, cover, c, along_x)
-			path.append(c)
-		path.append(gap)
-		paths.append(path)
-	# Choke points: barrels at the crossings, HESCO where the lanes meet the base and the berm.
-	for cx: float in [-20.0, 0.0, 20.0]:
-		for cz: float in [-20.0, 0.0, 20.0]:
-			if rng.randf() < 0.6 and absf(cx + cz) < 30.0:
+	var path_musters: Array[Vector3] = []
+	for m in musters:
+		var n_routes := 2 if m == musters[0] else 1
+		for r in n_routes:
+			var path := _zigzag(world, fg, cover, rng, roads, m, gap, r == 1)
+			paths.append(path)
+			path_musters.append(m)
+	# Choke points: barrels at ~60% of the crossings.
+	for cx in roads.xs:
+		for cz in roads.zs:
+			if rng.randf() < 0.6 and absf(cx + cz) < berm_sum - 14.0:
 				world.add_child(Barrel.create(Vector3(cx + 3.2, 0, cz + 3.2)))
 				stats["barrels"] = int(stats["barrels"]) + 1
-	# Enemy base in the far corner behind a diagonal HESCO line (gaps on the roads).
-	_structure(world, rng, fg, cover, Vector3(-32, 0, -24), BARRACKS, false, stats)
-	_structure(world, rng, fg, cover, Vector3(-24, 0, -32), BARRACKS, false, stats)
-	world.add_child(AaTurret.create(Vector3(-33, 0, -33)))
-	world.add_child(Barrel.create(Vector3(-36, 0, -28), 1.4))
-	world.add_child(Barrel.create(Vector3(-28, 0, -36), 1.4))
-	stats["barrels"] = int(stats["barrels"]) + 2
-	_diagonal_wall(world, cover, -50.0, [Vector3(-20, 0, -30), Vector3(-30, 0, -20)], Palette.SANDBAG.darkened(0.08), 0.9)
-	# Motor pool on the base roads: a truck and the APC.
+	# Enemy positions: a barracks, AA and fuel at every muster, HESCO across the far corner.
 	var director := TrenchDirector.create(world, rng, cover, pool)
 	director.paths = paths
+	director.path_musters = path_musters
 	director.roads = roads
-	director.base_pos = base_pos
-	director.heli_from = Vector3(-70, 30, -70)
-	for e: Array in [[Vector3(-20, 0, -32), Vehicle.Kind.TROOP], [Vector3(-32, 0, -20), Vehicle.Kind.APC]]:
+	director.base_pos = musters[0]
+	director.half = half
+	for m in musters:
+		var out := Vector3(m.x, 0, m.z).normalized()   # away from the centre
+		_structure(world, rng, fg, cover, m - out * 2.0 + Vector3(-out.z, 0, out.x) * 9.0, BARRACKS, false, stats)
+		world.add_child(AaTurret.create(m - out * 4.0))
+		world.add_child(Barrel.create(m - out * 7.0 - Vector3(-out.z, 0, out.x) * 6.0, 1.4))
+		stats["barrels"] = int(stats["barrels"]) + 1
+	_diagonal_wall(world, cover, -berm_sum + 4.0, [Vector3(-half + 10.0, 0, -half + 24.0), Vector3(-half + 24.0, 0, -half + 10.0)],
+			Palette.SANDBAG.darkened(0.08), 0.9, half)
+	# Motor pools: trucks parked on the roads by each muster (the corner gets two, one an APC).
+	var pools: Array = [[roads.snap(musters[0] + Vector3(0, 0, 8))["pos"], Vehicle.Kind.TROOP],
+			[roads.snap(musters[0] + Vector3(8, 0, 0))["pos"], Vehicle.Kind.APC]]
+	for i in range(1, musters.size()):
+		pools.append([roads.snap(musters[i])["pos"], Vehicle.Kind.TROOP if i % 2 == 1 else Vehicle.Kind.APC])
+	for e: Array in pools:
 		var v := Vehicle.create(world, cover, e[0], roads, null, e[1])
 		v.deliver = true
 		v._t = 999.0
 		director.trucks.append(v)
 	# Your berm: a diagonal sandbag line across the near corner, open only at the lane.
-	_diagonal_wall(world, cover, 54.0, [gap], Palette.SANDBAG, 0.7)
+	_diagonal_wall(world, cover, berm_sum, [gap], Palette.SANDBAG, 0.7, half)
 	for s: float in [-1.0, 1.0]:
 		var hp := gap + Vector3(s * 3.6, 0.45, -1.5)
 		var box := _prop(world, Vector3(1.2, 0.9, 0.9), hp, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
@@ -768,9 +784,10 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 	# The operatives, together behind the berm.
 	var names: Array[String] = ["SNIPER", "DRONE OP", "ORDNANCE"]
 	var shirts: Array[Color] = [Color("4F5A4A"), Color("3F72E0"), Color("E8742F")]
-	var spots: Array[Vector3] = [Vector3(27, 0, 31), Vector3(31, 0, 27), Vector3(32, 0, 32)]
-	fg.terrain.flatten_rect(Vector3(30, 0, 30), Vector2(6.0, 6.0))
-	fg.clear_fuel_rect(Vector3(30, 0, 30), Vector2(5.5, 5.5), Palette.DIRT)
+	# Together, but a squad over the berm shouldn't reach all three at once (TAKE_R 4.5).
+	var spots: Array[Vector3] = [corner + Vector3(-5, 0, 2), corner + Vector3(2, 0, -5), corner + Vector3(3, 0, 3)]
+	fg.terrain.flatten_rect(corner, Vector2(7.0, 7.0))
+	fg.clear_fuel_rect(corner, Vector2(6.5, 6.5), Palette.DIRT)
 	for i in 3:
 		var p := spots[i]
 		var op := Soldier.create(Soldier.Role.MILITARY, p)
@@ -792,9 +809,71 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 		op.add_child(tag)
 		director.operatives.append(op)
 		director.op_names.append(names[i])
-	_prop(world, Vector3(2.2, 0.5, 0.5), Vector3(29, 0.25, 25.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
-	_prop(world, Vector3(2.2, 0.5, 0.5), Vector3(25.5, 0.25, 29), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
+	_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-1, 0.25, -4.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
+	_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-4.5, 0.25, -1), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
 	stats["director"] = director
+
+
+## A zig-zag of trenches from `from` to `to`: steps of 18–28 m alternating
+## axes (`flip` picks which first), each trench nudged off the roads. Returns
+## the anchors, ending with `to` itself.
+static func _zigzag(world: Node3D, fg: FireGrid, cover: CoverRegistry, rng: RandomNumberGenerator, roads: RoadNet,
+		from: Vector3, to: Vector3, flip: bool) -> Array[Vector3]:
+	var path: Array[Vector3] = []
+	var p := from
+	var along_x := flip
+	var guard := 0
+	while p.distance_to(to) > 24.0 and guard < 12:
+		guard += 1
+		var step := rng.randf_range(18.0, 28.0)
+		var q := p
+		if along_x:
+			q.x += signf(to.x - p.x) * minf(step, absf(to.x - p.x))
+		else:
+			q.z += signf(to.z - p.z) * minf(step, absf(to.z - p.z))
+		# If that axis is spent, take the other.
+		if q.distance_to(p) < 6.0:
+			along_x = not along_x
+			continue
+		q = _off_roads(q, roads, along_x)
+		# The trench lies across the direction of travel: along z if we stepped in x.
+		_trench(world, fg, cover, q, not along_x)
+		path.append(q)
+		p = q
+		along_x = not along_x
+	path.append(to)
+	return path
+
+
+## Shift a trench centre so its 8 m length and lips stay off the 4 m roads.
+static func _off_roads(q: Vector3, roads: RoadNet, stepped_x: bool) -> Vector3:
+	var out := q
+	# Trench runs along z when we stepped in x: keep its x off x-roads, and its ends off z-roads.
+	var lines_a: Array[float] = []
+	var lines_b: Array[float] = []
+	if stepped_x:
+		lines_a = roads.xs
+		lines_b = roads.zs
+	else:
+		lines_a = roads.zs
+		lines_b = roads.xs
+	for l in lines_a:
+		var c := out.x if stepped_x else out.z
+		if absf(c - l) < 4.5:
+			var shifted := l + 4.5 * (1.0 if c >= l else -1.0)
+			if stepped_x:
+				out.x = shifted
+			else:
+				out.z = shifted
+	for l in lines_b:
+		var c := out.z if stepped_x else out.x
+		if absf(c - l) < 6.5:
+			var shifted := l + 6.5 * (1.0 if c >= l else -1.0)
+			if stepped_x:
+				out.z = shifted
+			else:
+				out.x = shifted
+	return out
 
 
 ## A dug trench segment: 8 m long, 1.3 m deep, sandbag lips, four free cover points.
@@ -810,13 +889,13 @@ static func _trench(world: Node3D, fg: FireGrid, cover: CoverRegistry, c: Vector
 		cover.add(c + (Vector3(t, -1.0, 0) if along_x else Vector3(0, -1.0, t)))
 
 
-## Sandbag/HESCO wall along the diagonal x + z = `sum`, 2 m blocks, open within 4 m of each gap.
-static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps: Array[Vector3], color: Color, h: float) -> void:
-	var t := -36.0
-	while t <= 36.0:
+## Sandbag/HESCO wall along the diagonal x + z = `sum`, blocks every 1.6 m, open within 4.5 m of each gap.
+static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps: Array[Vector3], color: Color, h: float, half: float) -> void:
+	var t := -(half - 4.0)
+	while t <= half - 4.0:
 		var p := Vector3((sum * 0.5) + t, h * 0.5, (sum * 0.5) - t)
 		t += 1.6
-		if absf(p.x) > 38.0 or absf(p.z) > 38.0:
+		if absf(p.x) > half - 2.0 or absf(p.z) > half - 2.0:
 			continue
 		var open := false
 		for g in gaps:

@@ -22,9 +22,10 @@ const GUNSHIP_T := Vector2(40.0, 60.0)  # seconds between air support visits
 const GUNSHIP_STAY := 26.0
 
 var reserves := 90
-var paths: Array = []                   # Array[Array[Vector3]]: trench anchors base → berm, one per route
-var base_pos := Vector3(-30, 0, -30)    # where squads muster (far corner)
-var heli_from := Vector3(-70, 30, -70)
+var paths: Array = []                   # Array[Array[Vector3]]: trench anchors muster → berm gap, one per route
+var path_musters: Array[Vector3] = []   # where each route's squads muster (far corner / far edges)
+var base_pos := Vector3(-30, 0, -30)    # the main muster (front meter's zero)
+var half := 40.0
 var operatives: Array[Soldier] = []
 var op_names: Array[String] = []
 var trucks: Array[Vehicle] = []
@@ -78,12 +79,14 @@ func _wave() -> void:
 	if reserves <= 0 or paths.is_empty():
 		return
 	waves += 1
-	var path: Array[Vector3] = paths[_rng.randi() % paths.size()]
+	var pi := _rng.randi() % paths.size()
+	var path: Array[Vector3] = paths[pi]
+	var muster: Vector3 = path_musters[pi] if pi < path_musters.size() else base_pos
 	var drop_i := clampi(_front_index(), 0, path.size() - 2)   # one trench past the lead, never the berm
 	var n := mini(_rng.randi_range(SQUAD_N.x, SQUAD_N.y), reserves)
 	if waves % HELI_EVERY == 0:
-		# Helicopter: squad musters at the base, rides in, jumps out by the trench.
-		var sq := _spawn_squad(base_pos, n, path, drop_i)
+		# Helicopter: squad musters, rides in from beyond that edge, jumps out by the trench.
+		var sq := _spawn_squad(muster, n, path, drop_i)
 		sq.mount_into(null)
 		var h := Transport.create_transport(sq)
 		world.add_child(h)
@@ -91,20 +94,26 @@ func _wave() -> void:
 		var fg := get_tree().get_first_node_in_group("fire_grid") as FireGrid
 		if fg:
 			pad.y = fg.height_at(pad) + 0.05
-		h.fly_in(heli_from, pad)
+		var out := Vector3(muster.x, 0, muster.z).normalized()
+		h.fly_in(Vector3(muster.x, 0, muster.z) + out * 50.0 + Vector3(0, 30, 0), pad)
 		return
+	# Truck: the free one nearest this route's muster.
+	var best: Vehicle = null
 	for v in trucks:
 		if is_instance_valid(v) and not v._dead and v.at_home() and (v.squad == null or not is_instance_valid(v.squad)):
-			var cap := 8 if v.kind == Vehicle.Kind.APC else 6
-			var sq := _spawn_squad(v.park_pos + Vector3(2.0, 0, 2.0), mini(cap, reserves), path, drop_i)
-			sq.vehicle = v
-			v.squad = sq
-			var near: Vector3 = roads.snap(path[drop_i])["pos"] if roads else path[drop_i]
-			v.drop_pos = near
-			v._t = 1.5
-			return
+			if best == null or v.park_pos.distance_to(muster) < best.park_pos.distance_to(muster):
+				best = v
+	if best:
+		var v := best
+		var cap := 8 if v.kind == Vehicle.Kind.APC else 6
+		var sq := _spawn_squad(v.park_pos + Vector3(2.0, 0, 2.0), mini(cap, reserves), path, drop_i)
+		sq.vehicle = v
+		v.squad = sq
+		v.drop_pos = roads.snap(path[drop_i])["pos"] if roads else path[drop_i]
+		v._t = 1.5
+		return
 	# No ride free: they walk.
-	_spawn_squad(base_pos + Vector3(_rng.randf_range(-4.0, 4.0), 0, _rng.randf_range(-4.0, 4.0)), n, path, 0)
+	_spawn_squad(muster + Vector3(_rng.randf_range(-4.0, 4.0), 0, _rng.randf_range(-4.0, 4.0)), n, path, 0)
 
 
 ## 0 = nothing past the base, 1 = at the operatives (by distance along the diagonal).
