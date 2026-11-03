@@ -385,7 +385,12 @@ func set_wreckage(frac: float) -> void:
 
 
 func set_hvts(killed: int, escaped: int, total: int) -> void:
-	_hvts.text = "HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")
+	_hvts.text = ("HVT %d/%d" % [killed, total] + ("  (%d fled)" % escaped if escaped > 0 else "")) if total > 0 else ""
+
+
+## Trench line: how far down the map the attack has got, what's left in the base, operatives lost.
+func set_front(frac: float, reserves: int, lost: int) -> void:
+	_hvts.text = "FRONT %d%%  ·  RESERVES %d" % [int(round(frac * 100.0)), reserves] + ("  ·  LOST %d/3" % lost if lost > 0 else "")
 
 
 var _daily_on := false
@@ -713,7 +718,7 @@ func set_mission_score(n: int) -> void:
 ## `journey`: "" (daily / tutorial), "next" (sector cleared, more to come),
 ## "done" (last sector cleared) or "over" (a target got away — the run ends).
 ## On a journey `score` is the run total and `sector_score` this sector's share.
-func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false, total_score := 0, journey := "", sector := 0, sector_score := -1) -> void:
+func show_result(success: bool, score: int, wreck: float, killed := 1, total := 1, next_name := "", best := 0, new_best := false, levelled := false, total_score := 0, journey := "", sector := 0, sector_score := -1, title := "") -> void:
 	_btn_next.text = ("NEXT: %s" % next_name) if (success and next_name != "") else ("NEXT MAP" if success else "RETRY")
 	if journey == "next":
 		_btn_next.text = "MOVE OUT: %s" % next_name
@@ -722,6 +727,8 @@ func show_result(success: bool, score: int, wreck: float, killed := 1, total := 
 	_btn_continue.visible = false
 	if levelled:
 		_result_title.text = "MAP LEVELLED"
+	elif title != "":
+		_result_title.text = title if journey == "" else "%s  ·  SECTOR %d" % [title, sector]
 	elif journey == "next":
 		_result_title.text = "SECTOR %d CLEARED" % sector
 	elif journey == "done":

@@ -21,6 +21,11 @@ const SUPPRESS_WINDOW := 5.0
 const FALLBACK_LEASH := 30.0
 const PATROL_RADIUS := Vector2(4.5, 7.0)
 const SCATTER_TIME := 4.5
+# Trench mode (the attack): take the objectives in order; advance once nothing
+# has landed near the squad for MOMENTUM_T; two blasts in five seconds send it
+# back one line.
+const MOMENTUM_T := 10.0
+const TRENCH_HOLD := Vector2(8.0, 14.0)
 # ---------------------------------------------------------------------------
 
 const RING: Array[Vector3] = [
@@ -35,6 +40,10 @@ var compound := Vector3.ZERO
 var escort_target: Hvt = null
 var base := Vector3.INF          # patrol around this (base squads); INF = stay put
 var vehicle: Vehicle = null      # transport, if any
+var trench := false              # the attack: objectives drive the FSM instead of blasts/patrols
+var objectives: Array[Vector3] = []   # anchors to take in order (toward the player)
+var obj_i := 0                   # index of the *next* objective
+var _last_near_t := -INF         # last blast within SUPPRESS_R of the anchor
 
 var _claims: Dictionary = {}          # Soldier -> CoverRegistry.CoverPoint
 var _blast_times: Array[float] = []
@@ -136,7 +145,7 @@ func deploy_at(pos: Vector3, heading: Vector3) -> void:
 		i += 1
 	anchor = pos
 	state = State.HOLD
-	_hold_t = 999.0   # the truck decides when we move
+	_hold_t = randf_range(TRENCH_HOLD.x, TRENCH_HOLD.y) if trench else 999.0   # the truck decides when we move
 	_assign()
 
 
@@ -178,6 +187,7 @@ func on_blast(pos: Vector3, _radius: float) -> void:
 		return
 	if pos.distance_to(anchor) > SUPPRESS_R:
 		return
+	_last_near_t = t
 	_blast_times.append(t)
 	while not _blast_times.is_empty() and t - _blast_times[0] > SUPPRESS_WINDOW:
 		_blast_times.pop_front()
@@ -187,6 +197,15 @@ func on_blast(pos: Vector3, _radius: float) -> void:
 
 
 func _fallback(from: Vector3) -> void:
+	if trench:
+		# Back one line (the first line holds: nowhere behind it but the base).
+		if obj_i >= 2:
+			obj_i -= 1
+			anchor = objectives[obj_i - 1] + Vector3(randf_range(-3.0, 3.0), 0, 0)
+			state = State.FALLBACK
+		_hold_t = randf_range(MOVE_HOLD.x, MOVE_HOLD.y)
+		_assign()
+		return
 	var here := anchor.distance_to(from)
 	var p: CoverRegistry.CoverPoint = null
 	if _cover:
@@ -211,6 +230,25 @@ func _scatter(from: Vector3) -> void:
 	_scatter_t = SCATTER_TIME
 	for m in _alive():
 		m.panic(from)
+
+
+## Trench mode: move up to the next objective (a trench line, then the berm).
+func _take_next() -> void:
+	if obj_i >= objectives.size():
+		_hold_t = 999.0   # at the berm: the director points us at the next operative
+		return
+	anchor = objectives[obj_i] + Vector3(randf_range(-3.0, 3.0), 0, 0)
+	obj_i += 1
+	state = State.ADVANCE
+	_hold_t = randf_range(TRENCH_HOLD.x, TRENCH_HOLD.y)
+	_assign()
+
+
+## How far along the attack this squad is (0 = base, 1 = the berm).
+func progress() -> float:
+	if objectives.is_empty():
+		return 0.0
+	return clampf(float(obj_i - 1) / float(objectives.size() - 1), 0.0, 1.0) if obj_i > 0 else 0.0
 
 
 ## Base squads walk a loose loop around their building between holds.
@@ -269,6 +307,10 @@ func _process(dt: float) -> void:
 				_assign()
 		State.HOLD, State.ADVANCE, State.FALLBACK:
 			_hold_t -= dt
+			if trench:
+				if _hold_t <= 0.0 and _now() - _last_near_t > MOMENTUM_T:
+					_take_next()
+				return
 			if _hold_t <= 0.0:
 				_hold_t = randf_range(HOLD_TIME.x, HOLD_TIME.y)
 				if _now() - _last_blast_t < ADVANCE_MEMORY and _last_blast.distance_to(anchor) > 8.0:

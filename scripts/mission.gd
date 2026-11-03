@@ -55,6 +55,14 @@ const TIERS: Array[Dictionary] = [
 		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
 	},
 	{
+		# Trench line (Joey, 2026-11-02): no HVT — an attack pours out of the base
+		# at the top and works the trench lines toward your three operatives at
+		# the bottom. Hold until the reserves are spent; lose the last operative
+		# and the journey is over. `mode` tells Main how the sector ends.
+		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 2,
+		"hvt_count": 0, "bases": 0, "depots": 0, "gunship": false, "pool": 90,
+	},
+	{
 		# `size` 2 (Joey, 2026-11-02): the walled base is the 80 m core; the
 		# approaches are long roads out to a ring road with checkpoints and mini sites.
 		"name": "MILITARY BASE", "recipe": "military", "size": 2,

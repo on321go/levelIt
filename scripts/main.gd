@@ -78,6 +78,9 @@ var hvts: Array[Hvt] = []
 var tier := Mission.first_real()  # index into Mission.TIERS; NEXT MAP after a win advances it
 var _bake_ms := 0   # last map's merged-mesh bake time (perf readout for the smoke test)
 var _stats: Dictionary = {}   # last WorldGen.generate stats
+var mode := ""                # tier row `mode`: "" (find the HVTs) or "trench" (hold the line)
+var director: TrenchDirector = null
+var _front_t := 0.0
 var _hints_shown: Array[String] = []
 var daily := false               # today's shared seed; best score kept per date
 # Journey: PLAY is one run through the tiers — each sector its own 80 m map,
@@ -221,6 +224,10 @@ func _smoke_test() -> void:
 		return
 	if String(Mission.tier(tier).get("recipe", "")) == "oilfield":
 		await _smoke_oilfield()
+		get_tree().quit()
+		return
+	if mode == "trench":
+		await _smoke_trench()
 		get_tree().quit()
 		return
 	var tgt := Vector3.ZERO
@@ -431,7 +438,82 @@ func _smoke_test() -> void:
 	get_tree().quit()
 
 
-## BIU_TIER=7 BIU_SMOKE=1: the oil field — four isolated leases, one race per pipeline.
+## BIU_TIER=6 BIU_SMOKE=1: the trench line — waves advance, blasts push back, breach and hold.
+func _smoke_trench() -> void:
+	var d := director
+	print("[smoke] trench: director ", d != null, " lines ", d.lines if d else [], " lanes ", d.lanes if d else [], " reserves ", d.reserves if d else -1,
+			" operatives ", d.operatives.size() if d else -1, " trucks ", d.trucks.size() if d else -1, " load: ", _load_line())
+	if d == null:
+		return
+	# 1. Waves come, the front creeps down.
+	var samples: Array[String] = []
+	for i in 12:
+		await get_tree().create_timer(5.0).timeout
+		samples.append("%d%%/%d" % [int(round(d.front() * 100.0)), d.attackers_alive()])
+	print("[smoke] trench advance (front%/attackers every 5 s): ", samples, " waves ", d.waves, " reserves ", d.reserves)
+	# 2. Suppression: two Tomahawks on the lead squad send it back a line.
+	var lead: Squad = null
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s and s.trench and (lead == null or s.obj_i > lead.obj_i):
+			lead = s
+	var before := lead.obj_i if lead else -1
+	var f0 := d.front()
+	if lead:
+		explode(lead.anchor + Vector3(2, 0.5, 0), 7.0, 1.0)
+		await get_tree().create_timer(1.0).timeout
+		if is_instance_valid(lead):
+			explode(lead.anchor + Vector3(-2, 0.5, 0), 7.0, 1.0)
+	await get_tree().create_timer(2.0).timeout
+	print("[smoke] trench suppression: lead squad line ", before, "->", (lead.obj_i if (lead and is_instance_valid(lead)) else -1),
+			" state ", (lead.state if (lead and is_instance_valid(lead)) else -1), " (FALLBACK 2) front ", f0, "->", d.front())
+	# 3. A delivery: force a wave while a truck is home.
+	var home := 0
+	for v in d.trucks:
+		if is_instance_valid(v) and v.at_home():
+			home += 1
+	d.waves = TrenchDirector.DELIVERY_EVERY - 1
+	d._wave_t = 0.0
+	await get_tree().create_timer(1.0).timeout
+	var riding := 0
+	for v in d.trucks:
+		if is_instance_valid(v) and v.squad != null and is_instance_valid(v.squad):
+			riding += 1
+	await get_tree().create_timer(20.0).timeout
+	var dropped := 0
+	for v in d.trucks:
+		if is_instance_valid(v) and (v.squad == null or not is_instance_valid(v.squad)) and v.state == Vehicle.State.DRIVE:
+			dropped += 1
+	print("[smoke] trench delivery: trucks home ", home, " took a squad ", riding, " now driving empty (dropped it) ", dropped)
+	# 4. Breach: teleport a squad onto the operatives.
+	var lost0 := d.lost
+	var sq := Squad.create(world, cover_registry(), Vector3(0, 0, d.berm_z - 5.0), 4, Vector3.ZERO)
+	await get_tree().create_timer(1.5).timeout
+	print("[smoke] trench breach: operatives lost ", lost0, "->", d.lost, " mission over ", _mission_over)
+	for m in sq.members:
+		if is_instance_valid(m):
+			m.knock(Vector3.UP * 5.0)
+	# 5. Hold: spend the reserves and clear the field.
+	d.reserves = 0
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var s := n as Soldier
+		if s and s.role == Soldier.Role.MILITARY and not s.hold_post and not s.down:
+			s.knock(Vector3.UP * 5.0)
+	for v in d.trucks:
+		if is_instance_valid(v) and v.squad and is_instance_valid(v.squad):
+			v.squad.eject(v.global_position)
+			v.squad = null
+	await get_tree().create_timer(1.5).timeout
+	print("[smoke] trench hold: attackers ", d.attackers_alive(), " mission over ", _mission_over, " success ", _last_success,
+			" (breached first = false) continue '", hud._btn_continue.text, "'")
+	print("[smoke] trench done: ", _load_line())
+
+
+func cover_registry() -> CoverRegistry:
+	return get_tree().get_first_node_in_group("cover") as CoverRegistry
+
+
+## BIU_TIER=8 BIU_SMOKE=1: the oil field — four isolated leases, one race per pipeline.
 func _smoke_oilfield() -> void:
 	var pipes: Array[Pipeline] = []
 	for n in world.get_children():
@@ -478,7 +560,7 @@ func _count_class(n: Node, _cls: String) -> int:
 	return k
 
 
-## BIU_TIER=8 BIU_SMOKE=1: the airport's traffic and fuel targets.
+## BIU_TIER=9 BIU_SMOKE=1: the airport's traffic and fuel targets.
 func _smoke_airport() -> void:
 	var af := _stats.get("airfield") as Airfield
 	print("[smoke] airport: airfield ", af != null, " planes ", af.planes.size() if af else -1, " stands taken ", af._stands_taken.size() if af else -1,
@@ -818,6 +900,17 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 			bar.detonated.connect(_on_barrel)
 	hvts = stats["hvts"]
 	roads = stats["roads"]
+	mode = String(m.get("mode", ""))
+	director = stats.get("director") as TrenchDirector
+	if director:
+		director.held.connect(func() -> void: _end_mission(true))
+		director.breached.connect(func() -> void: _end_mission(false))
+		director.operative_lost.connect(func(who: String) -> void:
+			hud.toast("%s DOWN" % who, Color("E8473A"))
+			Sfx.play("sting")
+			Game.haptic(90)
+			shake = maxf(shake, 0.6))
+		hud.set_front(0.0, director.reserves, 0)
 	hvt = hvts[0] if not hvts.is_empty() else null
 	hvt_killed = 0
 	hvt_escaped = 0
@@ -872,6 +965,11 @@ func _process(dt: float) -> void:
 			drone_pips += 1
 		hud.set_drone_pips(drone_pips, _pip_t / recharge)
 	shake = maxf(shake - dt * 1.6, 0.0)
+	if director and is_instance_valid(director):
+		_front_t -= dt
+		if _front_t <= 0.0:
+			_front_t = 0.5
+			hud.set_front(director.front(), director.reserves, director.lost)
 	if _touches.size() == 1 and not _moved and _guiding == null and not sniper_active and not title_mode \
 			and weapon in [Weapon.DRONE, Weapon.THERMITE, Weapon.RECON] \
 			and Time.get_ticks_msec() - _press_ms >= int(HOLD_T * 1000.0):
@@ -1744,10 +1842,18 @@ func _on_hvt_killed(h: Hvt) -> void:
 
 ## The mission ends once every HVT is resolved; success = none got away.
 func _check_mission_end() -> void:
+	if mode == "trench":
+		return   # the TrenchDirector ends this one (held / breached)
 	if _mission_over or hvt_killed + hvt_escaped < hvts.size():
 		return
+	_end_mission(hvt_escaped == 0)
+
+
+func _end_mission(success: bool) -> void:
+	if _mission_over:
+		return
 	_mission_over = true
-	_last_success = hvt_escaped == 0
+	_last_success = success
 	mission_score = Game.score
 	hud.set_mission_score(mission_score)
 	var wreck := float(buildings_down) / maxf(float(buildings_total), 1.0)
@@ -1764,9 +1870,13 @@ func _check_mission_end() -> void:
 		hud.set_continue("NEW JOURNEY ▶")
 	else:
 		hud.set_continue(("NEXT: %s ▶" % next_name) if (_last_success and next_name != "") else ("NEXT MAP ▶" if _last_success else "RETRY ▶"))
+	var title := ""
+	if mode == "trench":
+		title = "LINE HELD" if success else "LINE BREACHED"
+		hud.toast(title, Color("2FAF8E") if success else Color("E8473A"))
 	get_tree().create_timer(2.2, false, false, true).timeout.connect(func() -> void:
-		hud.show_result(hvt_escaped == 0, mission_score, wreck, hvt_killed, hvts.size(), next_name, best, new_best,
-			false, 0, jm, sector, _sector_score())
+		hud.show_result(success, mission_score, wreck, hvt_killed, hvts.size(), next_name, best, new_best,
+			false, 0, jm, sector, _sector_score(), title)
 		_maybe_enter_name())
 
 

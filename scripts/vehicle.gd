@@ -37,6 +37,8 @@ var squad: Squad = null
 var park_pos := Vector3.ZERO
 var roads: RoadNet = null
 var patrol_dir := 0              # -1 / +1 along the home road; 0 = either way (set by WorldGen)
+var deliver := false             # trench mode: carry a squad to drop_pos, let it go, come home, wait for the next
+var drop_pos := Vector3.INF
 var _route: Array[Vector3] = []
 var _target := Vector3.ZERO
 var _heading := Vector3(0, 0, 1)
@@ -307,6 +309,11 @@ func _unload(hold: float) -> void:
 	_t = TANKER_DWELL if kind == Kind.TANKER else hold
 	if squad and is_instance_valid(squad):
 		squad.deploy_at(global_position, _heading)
+		if deliver:
+			# Delivered: the squad is on its own from here; we turn round.
+			squad.vehicle = null
+			squad = null
+			_t = 2.0
 	_add_flank_cover()
 
 
@@ -335,11 +342,17 @@ func _patrol_point() -> Vector3:
 	return Vector3(park_pos.x, 0, to) if x_road else Vector3(to, 0, park_pos.z)
 
 
-## Out on patrol → home; at home → a new patrol point.
+## Out on patrol → home; at home → a new patrol point (or the drop point).
 func _pick_destination() -> Vector3:
 	if global_position.distance_to(park_pos) > 3.0:
 		return park_pos
+	if deliver and drop_pos != Vector3.INF:
+		return drop_pos
 	return _patrol_point()
+
+
+func at_home() -> bool:
+	return state == State.PARKED and global_position.distance_to(park_pos) < 3.0
 
 
 func _depart() -> void:
@@ -369,6 +382,8 @@ func _physics_process(dt: float) -> void:
 			if _t <= 0.0:
 				if squad_ok:
 					_board()
+				elif deliver and global_position.distance_to(park_pos) < 3.0:
+					_t = 1.0   # home and empty: wait for the director to hand us a squad
 				else:
 					_depart()
 		State.BOARDING:

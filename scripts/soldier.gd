@@ -19,6 +19,7 @@ var target := Vector3.ZERO
 var speed := WALK
 var down := false
 var squad: Squad = null          # set by Squad.create; drives FORM/HOLD
+var hold_post := false           # trench line operatives: stand where placed, never wander
 var mounted := false             # riding in a Vehicle: hidden, no collision, no FSM
 var _face_from := Vector3.INF    # at cover: face away from this point
 var _slot := Vector3.INF
@@ -194,7 +195,7 @@ func knock(impulse: Vector3) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if down or mounted:
+	if down or mounted or hold_post:
 		return
 	_t -= dt
 	_fire_check -= dt

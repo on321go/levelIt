@@ -336,6 +336,22 @@ func flatten_rect(center: Vector3, half: Vector2, h: float = 0.0) -> void:
 			_mark_vertex(hx, hz)
 
 
+## Sink every height sample inside the rect by `depth` (trenches) and lock it
+## (craters there stay rimless, like lots).
+func dig_rect(center: Vector3, half: Vector2, depth: float) -> void:
+	var hx0 := clampi(int(ceil((center.x - half.x - origin.x) / q)), 0, nv - 1)
+	var hx1 := clampi(int(floor((center.x + half.x - origin.x) / q)), 0, nv - 1)
+	var hz0 := clampi(int(ceil((center.z - half.y - origin.z) / q)), 0, nv - 1)
+	var hz1 := clampi(int(floor((center.z + half.y - origin.z) / q)), 0, nv - 1)
+	for hz in range(hz0, hz1 + 1):
+		for hx in range(hx0, hx1 + 1):
+			var i := hz * nv + hx
+			heights[i] = maxf(base[i] - depth, FLOOR)
+			base[i] = heights[i]
+			locked[i] = 1
+			_mark_vertex(hx, hz)
+
+
 ## Dig a bowl of `depth` and radius `r` with a raised rim of `rim_h`, and
 ## paint the ground dirt/char by distance. Repeated hits deepen up to a cap.
 func crater(pos: Vector3, r: float, depth: float, rim_h: float) -> void:
