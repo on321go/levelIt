@@ -1,35 +1,42 @@
 class_name TrenchDirector
 extends Node
 ## The attack on the trench line. A finite pool of infantry feeds out of the
-## base at the top of the map in waves — foot squads and truck/APC deliveries
-## down the lanes — each squad working the trench lines toward the operatives'
-## berm (Squad.trench). Reports the front (how far down the lead squad is),
-## the reserves, operatives lost, and the end: `held` when the pool is spent
-## and the field is clear, `breached` when the last operative is taken.
+## base in the far corner, every wave delivered — by truck down the road grid
+## or by helicopter — to the trench one past the lead squad, and works a
+## zig-zag of dug trenches (`paths`) toward the operatives in the near corner
+## (Squad.trench). Every so often a gunship comes in and orbits the front for
+## a while (AA over the attack). Reports the front, the reserves, operatives
+## lost, and the end: `held` (pool spent, field clear) / `breached` (last
+## operative taken).
 
 signal held
 signal breached
 signal operative_lost(name: String)
 
-const WAVE_T := Vector2(13.0, 19.0)     # seconds between waves
-const FIRST_WAVE := 5.0
+const WAVE_T := Vector2(14.0, 20.0)     # seconds between waves
+const FIRST_WAVE := 6.0
 const SQUAD_N := Vector2i(4, 6)
 const TAKE_R := 4.5                     # an enemy this close to an operative takes him
-const DELIVERY_EVERY := 2               # every Nth wave rides a truck/APC if one is home
+const HELI_EVERY := 3                   # every Nth wave comes by helicopter
+const GUNSHIP_T := Vector2(40.0, 60.0)  # seconds between air support visits
+const GUNSHIP_STAY := 26.0
 
 var reserves := 90
-var lines: Array[float] = []            # trench line z, top (enemy) → bottom
-var lanes: Array[float] = []            # road x
-var base_z := 64.0
-var berm_z := -70.0
+var paths: Array = []                   # Array[Array[Vector3]]: trench anchors base → berm, one per route
+var base_pos := Vector3(-30, 0, -30)    # where squads muster (far corner)
+var heli_from := Vector3(-70, 30, -70)
 var operatives: Array[Soldier] = []
 var op_names: Array[String] = []
 var trucks: Array[Vehicle] = []
 var cover: CoverRegistry = null
+var roads: RoadNet = null
 var world: Node3D = null
 var waves := 0
 var lost := 0
+var gunship: Gunship = null
 var _wave_t := FIRST_WAVE
+var _gun_t := 30.0
+var _gun_stay := 0.0
 var _check_t := 0.0
 var _rng := RandomNumberGenerator.new()
 var _done := false
@@ -47,51 +54,18 @@ static func create(w: Node3D, rng: RandomNumberGenerator, cov: CoverRegistry, po
 	return d
 
 
-## Objectives for a squad advancing down lane `x`: every trench line, then the berm.
-func _objectives(x: float) -> Array[Vector3]:
-	var out: Array[Vector3] = []
-	for z in lines:
-		out.append(Vector3(x + _rng.randf_range(-6.0, 6.0), 0, z))
-	out.append(Vector3(x + _rng.randf_range(-4.0, 4.0), 0, berm_z + 3.0))
-	return out
-
-
-func _spawn_squad(at: Vector3, n: int, lane_x: float, from_line := 0) -> Squad:
-	var sq := Squad.create(world, cover, at, n, Vector3(0, 0, berm_z))
+func _spawn_squad(at: Vector3, n: int, path: Array[Vector3], from_i := 0) -> Squad:
+	var sq := Squad.create(world, cover, at, n, operatives[0].global_position if not operatives.is_empty() else Vector3.ZERO)
 	sq.trench = true
-	sq.objectives = _objectives(lane_x)
-	sq.obj_i = from_line
+	sq.objectives = path.duplicate()
+	sq.obj_i = from_i
 	sq._hold_t = _rng.randf_range(2.0, 5.0)
 	reserves = maxi(reserves - n, 0)
 	return sq
 
 
-func _wave() -> void:
-	if reserves <= 0:
-		return
-	waves += 1
-	var n := mini(_rng.randi_range(SQUAD_N.x, SQUAD_N.y), reserves)
-	var lane: float = lanes[_rng.randi() % lanes.size()]
-	if waves % DELIVERY_EVERY == 0:
-		for v in trucks:
-			if is_instance_valid(v) and not v._dead and v.at_home() and (v.squad == null or not is_instance_valid(v.squad)):
-				# Ride: the squad mounts at the motor pool, the truck drops it at the
-				# current front on its lane (one line past the lead squad's line).
-				var vx := v.park_pos.x
-				var front_i := _front_line_index()
-				var drop_z: float = lines[mini(front_i, lines.size() - 1)]
-				var cap := 8 if v.kind == Vehicle.Kind.APC else 6
-				var sq := _spawn_squad(v.park_pos + Vector3(2.0, 0, 2.0), mini(cap, reserves), vx, mini(front_i, lines.size() - 1))
-				sq.vehicle = v
-				v.squad = sq
-				v.drop_pos = Vector3(vx, 0, drop_z + 4.0)
-				v._t = 1.5
-				return
-	_spawn_squad(Vector3(lane + _rng.randf_range(-8.0, 8.0), 0, base_z), n, lane)
-
-
-## Index of the line the lead squad has reached (0 = none yet).
-func _front_line_index() -> int:
+## Index of the objective the lead squad has reached (0 = none yet).
+func _front_index() -> int:
 	var best := 0
 	for n in get_tree().get_nodes_in_group("squads"):
 		var s := n as Squad
@@ -100,13 +74,50 @@ func _front_line_index() -> int:
 	return best
 
 
-## 0 = nothing past the base, 1 = at the berm.
+func _wave() -> void:
+	if reserves <= 0 or paths.is_empty():
+		return
+	waves += 1
+	var path: Array[Vector3] = paths[_rng.randi() % paths.size()]
+	var drop_i := clampi(_front_index(), 0, path.size() - 2)   # one trench past the lead, never the berm
+	var n := mini(_rng.randi_range(SQUAD_N.x, SQUAD_N.y), reserves)
+	if waves % HELI_EVERY == 0:
+		# Helicopter: squad musters at the base, rides in, jumps out by the trench.
+		var sq := _spawn_squad(base_pos, n, path, drop_i)
+		sq.mount_into(null)
+		var h := Transport.create_transport(sq)
+		world.add_child(h)
+		var pad := path[drop_i] + Vector3(_rng.randf_range(-5.0, 5.0), 0, _rng.randf_range(-5.0, 5.0))
+		var fg := get_tree().get_first_node_in_group("fire_grid") as FireGrid
+		if fg:
+			pad.y = fg.height_at(pad) + 0.05
+		h.fly_in(heli_from, pad)
+		return
+	for v in trucks:
+		if is_instance_valid(v) and not v._dead and v.at_home() and (v.squad == null or not is_instance_valid(v.squad)):
+			var cap := 8 if v.kind == Vehicle.Kind.APC else 6
+			var sq := _spawn_squad(v.park_pos + Vector3(2.0, 0, 2.0), mini(cap, reserves), path, drop_i)
+			sq.vehicle = v
+			v.squad = sq
+			var near: Vector3 = roads.snap(path[drop_i])["pos"] if roads else path[drop_i]
+			v.drop_pos = near
+			v._t = 1.5
+			return
+	# No ride free: they walk.
+	_spawn_squad(base_pos + Vector3(_rng.randf_range(-4.0, 4.0), 0, _rng.randf_range(-4.0, 4.0)), n, path, 0)
+
+
+## 0 = nothing past the base, 1 = at the operatives (by distance along the diagonal).
 func front() -> float:
+	if operatives.is_empty():
+		return 0.0
+	var goal := operatives[0].global_position
+	var total := base_pos.distance_to(goal)
 	var best := 0.0
 	for n in get_tree().get_nodes_in_group("soldiers"):
 		var s := n as Soldier
 		if s and s.role == Soldier.Role.MILITARY and not s.down and not s.hold_post and not s.mounted:
-			best = maxf(best, clampf((base_z - s.global_position.z) / (base_z - berm_z), 0.0, 1.0))
+			best = maxf(best, clampf(1.0 - s.global_position.distance_to(goal) / total, 0.0, 1.0))
 	return best
 
 
@@ -119,6 +130,27 @@ func attackers_alive() -> int:
 	return k
 
 
+func _riding() -> bool:
+	for v in trucks:
+		if is_instance_valid(v) and v.squad != null and is_instance_valid(v.squad):
+			return true
+	for n in get_tree().get_nodes_in_group("transports"):
+		var t := n as Transport
+		if t and not t.is_destroyed and t.squad != null and is_instance_valid(t.squad):
+			return true
+	return false
+
+
+## Where the fight is: the lead squad's anchor (or the base).
+func _front_pos() -> Vector3:
+	var best: Squad = null
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s and s.trench and (best == null or s.obj_i > best.obj_i):
+			best = s
+	return best.anchor if best else base_pos
+
+
 func _process(dt: float) -> void:
 	if _done:
 		return
@@ -126,6 +158,18 @@ func _process(dt: float) -> void:
 	if _wave_t <= 0.0:
 		_wave_t = _rng.randf_range(WAVE_T.x, WAVE_T.y)
 		_wave()
+	# Air support: a gunship orbits the front for a while, then leaves.
+	if gunship and is_instance_valid(gunship) and not gunship.is_destroyed and not gunship.leaving:
+		_gun_stay -= dt
+		if _gun_stay <= 0.0:
+			gunship.leave()
+	else:
+		_gun_t -= dt
+		if _gun_t <= 0.0 and reserves > 0:
+			_gun_t = _rng.randf_range(GUNSHIP_T.x, GUNSHIP_T.y)
+			_gun_stay = GUNSHIP_STAY
+			gunship = Gunship.create_patrol(_front_pos())
+			world.add_child(gunship)
 	_check_t -= dt
 	if _check_t > 0.0:
 		return
@@ -145,34 +189,26 @@ func _process(dt: float) -> void:
 				lost += 1
 				operative_lost.emit(op_names[i])
 				break
-	var standing := 0
 	var standing_ops: Array[Soldier] = []
 	for op in operatives:
 		if op and is_instance_valid(op) and not op.down:
-			standing += 1
 			standing_ops.append(op)
-	# Squads over the berm go for the nearest man still standing.
-	if standing > 0:
-		for n in get_tree().get_nodes_in_group("squads"):
-			var s := n as Squad
-			if s and s.trench and s.obj_i >= s.objectives.size() and s._hold_t > 100.0 and s.state != Squad.State.SCATTER:
-				var best: Soldier = standing_ops[0]
-				for op in standing_ops:
-					if op.global_position.distance_to(s.anchor) < best.global_position.distance_to(s.anchor):
-						best = op
-				s.anchor = best.global_position + Vector3(_rng.randf_range(-2.0, 2.0), 0, 2.5)
-				s.state = Squad.State.ADVANCE
-				s._hold_t = 8.0
-				s._assign()
-	if standing == 0:
+	if standing_ops.is_empty():
 		_done = true
 		breached.emit()
 		return
-	if reserves <= 0 and attackers_alive() == 0:
-		var riding := false
-		for v in trucks:
-			if is_instance_valid(v) and v.squad != null and is_instance_valid(v.squad):
-				riding = true
-		if not riding:
-			_done = true
-			held.emit()
+	# Squads over the berm go for the nearest man still standing.
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s and s.trench and s.obj_i >= s.objectives.size() and s._hold_t > 100.0 and s.state != Squad.State.SCATTER:
+			var best: Soldier = standing_ops[0]
+			for op in standing_ops:
+				if op.global_position.distance_to(s.anchor) < best.global_position.distance_to(s.anchor):
+					best = op
+			s.anchor = best.global_position + Vector3(_rng.randf_range(-2.0, 2.0), 0, -2.5)
+			s.state = Squad.State.ADVANCE
+			s._hold_t = 8.0
+			s._assign()
+	if reserves <= 0 and attackers_alive() == 0 and not _riding():
+		_done = true
+		held.emit()

@@ -191,7 +191,7 @@ func on_blast(pos: Vector3, _radius: float) -> void:
 	_blast_times.append(t)
 	while not _blast_times.is_empty() and t - _blast_times[0] > SUPPRESS_WINDOW:
 		_blast_times.pop_front()
-	if _blast_times.size() >= SUPPRESS_N:
+	if _blast_times.size() >= (1 if trench else SUPPRESS_N):   # in a trench, one near miss is enough: back to the last line
 		_blast_times.clear()
 		_fallback(pos)
 
@@ -201,7 +201,7 @@ func _fallback(from: Vector3) -> void:
 		# Back one line (the first line holds: nowhere behind it but the base).
 		if obj_i >= 2:
 			obj_i -= 1
-			anchor = objectives[obj_i - 1] + Vector3(randf_range(-3.0, 3.0), 0, 0)
+			anchor = objectives[obj_i - 1]
 			state = State.FALLBACK
 		_hold_t = randf_range(MOVE_HOLD.x, MOVE_HOLD.y)
 		_assign()
@@ -237,7 +237,7 @@ func _take_next() -> void:
 	if obj_i >= objectives.size():
 		_hold_t = 999.0   # at the berm: the director points us at the next operative
 		return
-	anchor = objectives[obj_i] + Vector3(randf_range(-3.0, 3.0), 0, 0)
+	anchor = objectives[obj_i]   # the trench itself: cover points sit along it
 	obj_i += 1
 	state = State.ADVANCE
 	_hold_t = randf_range(TRENCH_HOLD.x, TRENCH_HOLD.y)

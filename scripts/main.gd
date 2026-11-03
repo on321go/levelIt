@@ -441,59 +441,68 @@ func _smoke_test() -> void:
 ## BIU_TIER=6 BIU_SMOKE=1: the trench line — waves advance, blasts push back, breach and hold.
 func _smoke_trench() -> void:
 	var d := director
-	print("[smoke] trench: director ", d != null, " lines ", d.lines if d else [], " lanes ", d.lanes if d else [], " reserves ", d.reserves if d else -1,
+	print("[smoke] trench: director ", d != null, " routes ", d.paths.size() if d else -1, " reserves ", d.reserves if d else -1,
 			" operatives ", d.operatives.size() if d else -1, " trucks ", d.trucks.size() if d else -1, " load: ", _load_line())
 	if d == null:
 		return
-	# 1. Waves come, the front creeps down.
+	# 1. Waves come, the front creeps toward the corner.
 	var samples: Array[String] = []
 	for i in 12:
 		await get_tree().create_timer(5.0).timeout
 		samples.append("%d%%/%d" % [int(round(d.front() * 100.0)), d.attackers_alive()])
-	print("[smoke] trench advance (front%/attackers every 5 s): ", samples, " waves ", d.waves, " reserves ", d.reserves)
-	# 2. Suppression: two Tomahawks on the lead squad send it back a line.
+	var in_cover := 0
+	var men := 0
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s and s.trench:
+			for m in s._alive():
+				men += 1
+				if s._claims.has(m):
+					in_cover += 1
+	print("[smoke] trench advance (front%/attackers every 5 s): ", samples, " waves ", d.waves, " reserves ", d.reserves,
+			" men with a cover claim ", in_cover, "/", men)
+	# 2. Suppression: one Hellfire near the lead squad sends it back a trench.
 	var lead: Squad = null
 	for n in get_tree().get_nodes_in_group("squads"):
 		var s := n as Squad
-		if s and s.trench and (lead == null or s.obj_i > lead.obj_i):
+		if s and s.trench and s.state != Squad.State.MOUNTED and (lead == null or s.obj_i > lead.obj_i):
 			lead = s
 	var before := lead.obj_i if lead else -1
-	var f0 := d.front()
 	if lead:
-		explode(lead.anchor + Vector3(2, 0.5, 0), 7.0, 1.0)
-		await get_tree().create_timer(1.0).timeout
-		if is_instance_valid(lead):
-			explode(lead.anchor + Vector3(-2, 0.5, 0), 7.0, 1.0)
+		explode(lead.anchor + Vector3(2, 0.5, 0), 3.5, 1.0)
 	await get_tree().create_timer(2.0).timeout
-	print("[smoke] trench suppression: lead squad line ", before, "->", (lead.obj_i if (lead and is_instance_valid(lead)) else -1),
-			" state ", (lead.state if (lead and is_instance_valid(lead)) else -1), " (FALLBACK 2) front ", f0, "->", d.front())
-	# 3. A delivery: force a wave while a truck is home.
-	var home := 0
-	for v in d.trucks:
-		if is_instance_valid(v) and v.at_home():
-			home += 1
-	d.waves = TrenchDirector.DELIVERY_EVERY - 1
+	print("[smoke] trench suppression: lead squad trench ", before, "->", (lead.obj_i if (lead and is_instance_valid(lead)) else -1),
+			" state ", (lead.state if (lead and is_instance_valid(lead)) else -1), " (FALLBACK 2)")
+	# 3. A helicopter wave: musters, flies in, lands, unloads, leaves.
+	d.waves = TrenchDirector.HELI_EVERY - 1
 	d._wave_t = 0.0
-	await get_tree().create_timer(1.0).timeout
-	var riding := 0
-	for v in d.trucks:
-		if is_instance_valid(v) and v.squad != null and is_instance_valid(v.squad):
-			riding += 1
-	await get_tree().create_timer(20.0).timeout
-	var dropped := 0
-	for v in d.trucks:
-		if is_instance_valid(v) and (v.squad == null or not is_instance_valid(v.squad)) and v.state == Vehicle.State.DRIVE:
-			dropped += 1
-	print("[smoke] trench delivery: trucks home ", home, " took a squad ", riding, " now driving empty (dropped it) ", dropped)
-	# 4. Breach: teleport a squad onto the operatives.
+	await get_tree().create_timer(0.5).timeout
+	var heli: Transport = null
+	for n in get_tree().get_nodes_in_group("transports"):
+		heli = n as Transport
+	var had_squad := heli != null and heli.squad != null
+	for i in 20:
+		await get_tree().create_timer(0.5).timeout
+		if heli == null or not is_instance_valid(heli) or heli.squad == null:
+			break
+	print("[smoke] trench heli: spawned ", heli != null, " carried a squad ", had_squad, " unloaded ", heli != null and (not is_instance_valid(heli) or heli.squad == null))
+	# 4. Air support: a gunship comes in over the front, then leaves.
+	d._gun_t = 0.0
+	await get_tree().create_timer(0.5).timeout
+	var g := d.gunship
+	var came := g != null and is_instance_valid(g)
+	d._gun_stay = 0.5
+	await get_tree().create_timer(6.5).timeout
+	print("[smoke] trench gunship: came ", came, " gone after its stay ", not is_instance_valid(g))
+	# 5. Breach: a squad on the operatives.
 	var lost0 := d.lost
-	var sq := Squad.create(world, cover_registry(), Vector3(0, 0, d.berm_z - 5.0), 4, Vector3.ZERO)
+	var sq := Squad.create(world, cover_registry(), d.operatives[0].global_position + Vector3(0, 0, -2.0), 4, Vector3.ZERO)
 	await get_tree().create_timer(1.5).timeout
 	print("[smoke] trench breach: operatives lost ", lost0, "->", d.lost, " mission over ", _mission_over)
 	for m in sq.members:
 		if is_instance_valid(m):
 			m.knock(Vector3.UP * 5.0)
-	# 5. Hold: spend the reserves and clear the field.
+	# 6. Hold: spend the reserves and clear the field.
 	d.reserves = 0
 	for n in get_tree().get_nodes_in_group("soldiers"):
 		var s := n as Soldier
@@ -503,9 +512,14 @@ func _smoke_trench() -> void:
 		if is_instance_valid(v) and v.squad and is_instance_valid(v.squad):
 			v.squad.eject(v.global_position)
 			v.squad = null
+	for n in get_tree().get_nodes_in_group("transports"):
+		var t := n as Transport
+		if t and t.squad and is_instance_valid(t.squad):
+			t.squad.eject(t.global_position)
+			t.squad = null
 	await get_tree().create_timer(1.5).timeout
 	print("[smoke] trench hold: attackers ", d.attackers_alive(), " mission over ", _mission_over, " success ", _last_success,
-			" (breached first = false) continue '", hud._btn_continue.text, "'")
+			" continue '", hud._btn_continue.text, "'")
 	print("[smoke] trench done: ", _load_line())
 
 

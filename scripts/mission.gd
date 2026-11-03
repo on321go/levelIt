@@ -59,7 +59,7 @@ const TIERS: Array[Dictionary] = [
 		# at the top and works the trench lines toward your three operatives at
 		# the bottom. Hold until the reserves are spent; lose the last operative
 		# and the journey is over. `mode` tells Main how the sector ends.
-		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 2,
+		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 1,
 		"hvt_count": 0, "bases": 0, "depots": 0, "gunship": false, "pool": 90,
 	},
 	{

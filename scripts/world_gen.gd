@@ -47,8 +47,8 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 	var road_xs: Array[float] = [0.0]
 	var road_zs: Array[float] = [0.0]
 	if recipe == "trench":
-		road_xs = [-50.0, 0.0, 50.0]   # three lanes of advance, top to bottom
-		road_zs = []
+		road_xs = [-20.0, 0.0, 20.0]   # a 3×3 grid: the attack zig-zags, vehicles route via the crossings
+		road_zs = [-20.0, 0.0, 20.0]
 	elif recipe == "oilfield":
 		road_xs = [0.0]   # the cross: four leases, and the roads are firebreaks
 		road_zs = [0.0]
@@ -692,107 +692,87 @@ static func _airfield(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, s
 		world.add_child(AaTurret.create(Vector3(sx * (half - 6.0), 0, Airfield.APRON_Z + 4.0)))
 
 
-## The trench line. Enemy base across the top (barracks, AA depots, motor
-## pool, a tank), four trench lines across the field with gaps at the lanes
-## (choke points: barrels + HESCO), a shelled no-man's-land, and your berm at
-## the bottom with the three operatives behind it. The TrenchDirector runs
+## The trench line (80 m trial). Diagonal: the enemy base is the far corner
+## (−x, −z — screen top), your three operatives are the near corner (+x, +z —
+## screen bottom, where the drones come from). A 3×3 road grid between them;
+## one lane (the x = 20 road) gets through your berm. Two zig-zag routes of
+## dug trenches lead from the base to that gap; every wave is delivered by
+## truck or helicopter to the trench one past the front. TrenchDirector runs
 ## the attack.
 static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, cover: CoverRegistry, roads: RoadNet,
 		half: float, stats: Dictionary, pool: int) -> void:
-	var lanes: Array[float] = roads.xs
-	var lines: Array[float] = [40.0, 12.0, -16.0, -44.0]
-	var berm_z := -70.0
-	var base_z := 64.0
-	# Scrub and shell holes.
-	for i in 40:
-		var p := Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(berm_z + 6.0, base_z - 14.0))
-		fg.terrain.paint_rect(p, Vector2(rng.randf_range(2.5, 6.0), rng.randf_range(2.5, 6.0)), Palette.DIRT.lerp(Palette.LAND, rng.randf_range(0.1, 0.6)))
-	for i in 14:
-		var p := Vector3(rng.randf_range(-half + 8.0, half - 8.0), 0, rng.randf_range(berm_z + 10.0, base_z - 20.0))
-		fg.crater(p, rng.randf_range(3.0, 5.5))
-	for i in 10:
-		_tree(world, rng, fg, Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(berm_z + 8.0, base_z - 16.0)))
-	# Trench lines: 8 m segments, 4 m gaps, open at the lanes; each segment dug
-	# 1.3 m deep with sandbag lips and free cover points along the bottom.
-	for z in lines:
-		var x := -half + 6.0
-		while x < half - 6.0:
-			var at_lane := false
-			for lx in lanes:
-				if absf(x + 4.0 - lx) < 7.0:
-					at_lane = true
-			if not at_lane and rng.randf() < 0.85:
-				var c := Vector3(x + 4.0, 0, z)
-				fg.terrain.dig_rect(c, Vector2(4.0, 1.1), 1.3)
-				fg.clear_fuel_rect(c, Vector2(4.0, 1.1), Palette.DIRT.darkened(0.25))
-				for s: float in [-1.0, 1.0]:
-					_prop(world, Vector3(8.0, 0.5, 0.5), c + Vector3(0, 0.25, s * 1.5), Palette.SANDBAG, 3.0, 1.1, false)
-				for k in 4:
-					cover.add(c + Vector3(-3.0 + k * 2.0, -1.0, 0))
-			x += 12.0
-		# Choke points where the lanes cross the line.
-		for lx in lanes:
-			for s: float in [-1.0, 1.0]:
-				var hp := Vector3(lx + s * 4.2, 0.45, z)
-				var box := _prop(world, Vector3(1.4, 0.9, 0.9), hp, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
-				cover.add(hp + Vector3(0, -0.45, 1.0), box)
-			if rng.randf() < 0.8:
-				world.add_child(Barrel.create(Vector3(lx + rng.randf_range(-1.5, 1.5), 0, z + 2.6)))
+	var base_pos := Vector3(-30, 0, -30)
+	var gap := Vector3(20, 0, 36)   # the one way through the berm
+	# No-man's-land: dirt, shell holes, dead trees — keep the corners clear.
+	for i in 20:
+		var p := Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(-half + 6.0, half - 6.0))
+		if absf(p.x + p.z) > 44.0:
+			continue
+		fg.terrain.paint_rect(p, Vector2(rng.randf_range(2.5, 5.0), rng.randf_range(2.5, 5.0)), Palette.DIRT.lerp(Palette.LAND, rng.randf_range(0.1, 0.6)))
+	for i in 8:
+		var p := Vector3(rng.randf_range(-half + 8.0, half - 8.0), 0, rng.randf_range(-half + 8.0, half - 8.0))
+		if absf(p.x + p.z) < 40.0:
+			fg.crater(p, rng.randf_range(2.5, 4.5))
+	for i in 6:
+		var p := Vector3(rng.randf_range(-half + 6.0, half - 6.0), 0, rng.randf_range(-half + 6.0, half - 6.0))
+		if absf(p.x + p.z) < 40.0:
+			_tree(world, rng, fg, p)
+	# Two zig-zag routes of trenches (centre, along-x?) from the base to the gap.
+	var route_a: Array = [[Vector3(-14, 0, -24), true], [Vector3(-8, 0, -12), false], [Vector3(12, 0, -6), true],
+			[Vector3(14, 0, 8), false], [Vector3(26, 0, 12), true], [Vector3(24, 0, 26), false]]
+	var route_b: Array = [[Vector3(-24, 0, -14), false], [Vector3(-12, 0, -8), true], [Vector3(-6, 0, 12), false],
+			[Vector3(8, 0, 14), true], [Vector3(12, 0, 26), false], [Vector3(28, 0, 24), true]]
+	var paths: Array = []
+	for route: Array in [route_a, route_b]:
+		var path: Array[Vector3] = []
+		for e: Array in route:
+			var c: Vector3 = e[0]
+			var along_x: bool = e[1]
+			_trench(world, fg, cover, c, along_x)
+			path.append(c)
+		path.append(gap)
+		paths.append(path)
+	# Choke points: barrels at the crossings, HESCO where the lanes meet the base and the berm.
+	for cx: float in [-20.0, 0.0, 20.0]:
+		for cz: float in [-20.0, 0.0, 20.0]:
+			if rng.randf() < 0.6 and absf(cx + cz) < 30.0:
+				world.add_child(Barrel.create(Vector3(cx + 3.2, 0, cz + 3.2)))
 				stats["barrels"] = int(stats["barrels"]) + 1
-	# Enemy base across the top.
-	for i in 4:
-		var bx := -36.0 + i * 24.0
-		_structure(world, rng, fg, cover, Vector3(bx, 0, base_z + 8.0), BARRACKS, false, stats)
-	for bx: float in [-55.0, 55.0]:
-		_depot(world, rng, fg, cover, Vector3(bx, 0, base_z + 2.0), stats, true)
-	world.add_child(AaTurret.create(Vector3(0, 0, base_z + 14.0)))
-	_tank_farm(world, rng, fg, cover, Vector3(-18.0, 0, base_z - 6.0), stats)
-	# Base front: HESCO across the top of the field with gaps at the lanes.
-	var hx := -half + 4.0
-	while hx < half - 4.0:
-		var gap := false
-		for lx in lanes:
-			if absf(hx - lx) < 4.0:
-				gap = true
-		if not gap:
-			_prop(world, Vector3(1.9, 0.9, 0.9), Vector3(hx, 0.45, base_z - 10.0), Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
-		hx += 2.0
-	# Motor pool: a truck per lane (the middle one an APC) parked at the base, and a tank.
+	# Enemy base in the far corner behind a diagonal HESCO line (gaps on the roads).
+	_structure(world, rng, fg, cover, Vector3(-32, 0, -24), BARRACKS, false, stats)
+	_structure(world, rng, fg, cover, Vector3(-24, 0, -32), BARRACKS, false, stats)
+	world.add_child(AaTurret.create(Vector3(-33, 0, -33)))
+	world.add_child(Barrel.create(Vector3(-36, 0, -28), 1.4))
+	world.add_child(Barrel.create(Vector3(-28, 0, -36), 1.4))
+	stats["barrels"] = int(stats["barrels"]) + 2
+	_diagonal_wall(world, cover, -50.0, [Vector3(-20, 0, -30), Vector3(-30, 0, -20)], Palette.SANDBAG.darkened(0.08), 0.9)
+	# Motor pool on the base roads: a truck and the APC.
 	var director := TrenchDirector.create(world, rng, cover, pool)
-	director.lines = lines
-	director.lanes = lanes
-	director.base_z = base_z
-	director.berm_z = berm_z
-	for i in lanes.size():
-		var lx := lanes[i]
-		var v := Vehicle.create(world, cover, Vector3(lx, 0, base_z - 2.0), roads, null, Vehicle.Kind.APC if i == 1 else Vehicle.Kind.TROOP)
+	director.paths = paths
+	director.roads = roads
+	director.base_pos = base_pos
+	director.heli_from = Vector3(-70, 30, -70)
+	for e: Array in [[Vector3(-20, 0, -32), Vehicle.Kind.TROOP], [Vector3(-32, 0, -20), Vehicle.Kind.APC]]:
+		var v := Vehicle.create(world, cover, e[0], roads, null, e[1])
 		v.deliver = true
-		v.patrol_dir = -1
 		v._t = 999.0
 		director.trucks.append(v)
-	Tank.create_tank(world, cover, Vector3(0, 0, base_z + 4.0), roads)
-	# Your berm: a sandbag line with the lanes left open (HESCO + a barrel at each gap).
-	var bx2 := -half + 4.0
-	while bx2 < half - 4.0:
-		var gap := false
-		for lx in lanes:
-			if absf(bx2 - lx) < 4.0:
-				gap = true
-		if not gap:
-			_prop(world, Vector3(1.9, 0.7, 0.6), Vector3(bx2, 0.35, berm_z), Palette.SANDBAG, 2.5, 1.0, false)
-		bx2 += 2.0
-	for lx in lanes:
-		for s: float in [-1.0, 1.0]:
-			_prop(world, Vector3(1.2, 0.9, 0.9), Vector3(lx + s * 3.6, 0.45, berm_z - 1.5), Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
-		world.add_child(Barrel.create(Vector3(lx, 0, berm_z + 3.0)))
-		stats["barrels"] = int(stats["barrels"]) + 1
-	# The operatives, dug in behind the berm.
+	# Your berm: a diagonal sandbag line across the near corner, open only at the lane.
+	_diagonal_wall(world, cover, 54.0, [gap], Palette.SANDBAG, 0.7)
+	for s: float in [-1.0, 1.0]:
+		var hp := gap + Vector3(s * 3.6, 0.45, -1.5)
+		var box := _prop(world, Vector3(1.2, 0.9, 0.9), hp, Palette.SANDBAG.darkened(0.08), 3.0, 1.1, false)
+		cover.add(hp + Vector3(0, -0.45, 1.2), box)
+	world.add_child(Barrel.create(gap + Vector3(0, 0, -3.5)))
+	stats["barrels"] = int(stats["barrels"]) + 1
+	# The operatives, together behind the berm.
 	var names: Array[String] = ["SNIPER", "DRONE OP", "ORDNANCE"]
 	var shirts: Array[Color] = [Color("4F5A4A"), Color("3F72E0"), Color("E8742F")]
+	var spots: Array[Vector3] = [Vector3(27, 0, 31), Vector3(31, 0, 27), Vector3(32, 0, 32)]
+	fg.terrain.flatten_rect(Vector3(30, 0, 30), Vector2(6.0, 6.0))
+	fg.clear_fuel_rect(Vector3(30, 0, 30), Vector2(5.5, 5.5), Palette.DIRT)
 	for i in 3:
-		var p := Vector3(-14.0 + i * 14.0, 0, berm_z - 5.0)
-		fg.terrain.flatten_rect(p, Vector2(3.0, 3.0))
-		fg.clear_fuel_rect(p, Vector2(2.8, 2.8), Palette.DIRT)
+		var p := spots[i]
 		var op := Soldier.create(Soldier.Role.MILITARY, p)
 		op.hold_post = true
 		world.add_child(op)
@@ -810,11 +790,42 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 		tag.outline_size = 10
 		tag.position = Vector3(0, 2.3, 0)
 		op.add_child(tag)
-		for s: float in [-1.0, 1.0]:   # a sandbag either side of each man
-			_prop(world, Vector3(0.6, 0.5, 1.6), p + Vector3(s * 1.6, 0.25, 0), Palette.SANDBAG, 2.0, 0.9, false)
 		director.operatives.append(op)
 		director.op_names.append(names[i])
+	_prop(world, Vector3(2.2, 0.5, 0.5), Vector3(29, 0.25, 25.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
+	_prop(world, Vector3(2.2, 0.5, 0.5), Vector3(25.5, 0.25, 29), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25)
 	stats["director"] = director
+
+
+## A dug trench segment: 8 m long, 1.3 m deep, sandbag lips, four free cover points.
+static func _trench(world: Node3D, fg: FireGrid, cover: CoverRegistry, c: Vector3, along_x: bool) -> void:
+	var half := Vector2(4.0, 1.1) if along_x else Vector2(1.1, 4.0)
+	fg.terrain.dig_rect(c, half, 1.3)
+	fg.clear_fuel_rect(c, half, Palette.DIRT.darkened(0.25))
+	for s: float in [-1.0, 1.0]:
+		var lip := c + (Vector3(0, 0.25, s * 1.5) if along_x else Vector3(s * 1.5, 0.25, 0))
+		_prop(world, Vector3(8.0, 0.5, 0.5) if along_x else Vector3(0.5, 0.5, 8.0), lip, Palette.SANDBAG, 3.0, 1.1, false)
+	for k in 4:
+		var t := -3.0 + k * 2.0
+		cover.add(c + (Vector3(t, -1.0, 0) if along_x else Vector3(0, -1.0, t)))
+
+
+## Sandbag/HESCO wall along the diagonal x + z = `sum`, 2 m blocks, open within 4 m of each gap.
+static func _diagonal_wall(world: Node3D, cover: CoverRegistry, sum: float, gaps: Array[Vector3], color: Color, h: float) -> void:
+	var t := -36.0
+	while t <= 36.0:
+		var p := Vector3((sum * 0.5) + t, h * 0.5, (sum * 0.5) - t)
+		t += 1.6
+		if absf(p.x) > 38.0 or absf(p.z) > 38.0:
+			continue
+		var open := false
+		for g in gaps:
+			if g.distance_to(Vector3(p.x, 0, p.z)) < 4.5:
+				open = true
+		if open:
+			continue
+		var box := _prop(world, Vector3(2.0, h, 0.7), p, color, 3.0, 1.1, false, PI * 0.25)
+		cover.add(Vector3(p.x, 0, p.z) + Vector3(0.8, 0, 0.8), box)
 
 
 ## One oil lease: a quadrant centred on `q` (`r` = half its side). Five

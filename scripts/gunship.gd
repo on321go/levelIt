@@ -14,6 +14,7 @@ const LOCK_TIME := 0.5
 const KILL_SCORE := 1200
 
 var centre := Vector3.ZERO
+var leaving := false   # trench line: air support that flies off when its time is up
 var _ang := 0.0
 var _dome: MeshInstance3D
 var _dome_mat: StandardMaterial3D
@@ -113,8 +114,20 @@ func predict(t: float) -> Vector3:
 	return _orbit_pos(_ang + ANG_SPEED * t)
 
 
+## Air support done: break off, climb out, gone. Stops being AA at once.
+func leave() -> void:
+	if is_destroyed or leaving:
+		return
+	leaving = true
+	remove_from_group("aa")
+	_dome.visible = false
+	var tw := create_tween()
+	tw.tween_property(self, "global_position", global_position + Vector3(-60, 30, -60), 5.0).set_ease(Tween.EASE_IN)
+	tw.tween_callback(queue_free)
+
+
 func _physics_process(dt: float) -> void:
-	if is_destroyed:
+	if is_destroyed or leaving:
 		return
 	# Orbit: nose along the tangent, banked into the turn. Done here, not in
 	# _process, so the kinematic body and Jolt agree (no ghost flicker).
