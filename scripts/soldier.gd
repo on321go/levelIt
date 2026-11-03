@@ -21,6 +21,8 @@ var down := false
 var squad: Squad = null          # set by Squad.create; drives FORM/HOLD
 var hold_post := false           # trench line operatives: stand where placed, never wander
 var mounted := false             # riding in a Vehicle: hidden, no collision, no FSM
+var officer := false             # trench line: the squad's leader (red cap); dropping him routs the squad
+var sniped := false              # the round that dropped him was a sniper round (scope/HVT window)
 var _face_from := Vector3.INF    # at cover: face away from this point
 var _slot := Vector3.INF
 
@@ -174,6 +176,46 @@ func panic(from: Vector3) -> void:
 	_t = randf_range(3.0, 5.0)
 
 
+## Trench line: make this man the squad's officer — a red peaked cap in place of
+## the helmet and a tag, so he reads at a glance in the scope and from above.
+func promote() -> void:
+	officer = true
+	var vis := get_node("Visual") as Node3D
+	for ch in vis.get_children():
+		var mi := ch as MeshInstance3D
+		if mi and mi.material_override == Palette.mat(Palette.HELMET):
+			mi.queue_free()
+	var cap := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.15
+	cm.bottom_radius = 0.15
+	cm.height = 0.1
+	cm.radial_segments = 10
+	cm.rings = 1
+	cap.mesh = cm
+	cap.position.y = 0.5
+	cap.material_override = Palette.mat(Color("C8302A"))
+	vis.add_child(cap)
+	var brim := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.32, 0.03, 0.36)
+	brim.mesh = bm
+	brim.position.y = 0.455
+	brim.material_override = Palette.mat(Color("1E1A18"))
+	vis.add_child(brim)
+	var tag := Label3D.new()
+	tag.name = "Tag"
+	tag.text = "OFFICER"
+	tag.font_size = 32
+	tag.pixel_size = 0.012
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.modulate = Color(1.0, 0.35, 0.3, 0.9)
+	tag.outline_size = 8
+	tag.position = Vector3(0, 1.6, 0)
+	add_child(tag)
+
+
 func knock(impulse: Vector3) -> void:
 	if down:
 		return
@@ -181,6 +223,9 @@ func knock(impulse: Vector3) -> void:
 		set_mounted(false, global_position)
 	down = true
 	state = State.RAGDOLL
+	var tag := get_node_or_null("Tag")
+	if tag:
+		tag.queue_free()
 	freeze = false
 	sleeping = false
 	gravity_scale = 0.55  # hang time: they should arc, not drop

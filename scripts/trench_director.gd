@@ -12,6 +12,7 @@ extends Node
 signal held
 signal breached
 signal operative_lost(name: String)
+signal officer_killed(sniped: bool, pos: Vector3)
 
 const WAVE_T := Vector2(11.0, 16.0)     # seconds between waves
 const FIRST_WAVE := 6.0
@@ -44,6 +45,8 @@ var roads: RoadNet = null
 var world: Node3D = null
 var waves := 0
 var lost := 0
+var officers_down := 0
+var officers_sniped := 0
 var gunship: Gunship = null
 var _wave_t := FIRST_WAVE
 var _gun_t := 30.0
@@ -71,6 +74,7 @@ func _spawn_squad(at: Vector3, n: int, path: Array[Vector3], from_i := 0) -> Squ
 	sq.objectives = path.duplicate()
 	sq.obj_i = from_i
 	sq._hold_t = _rng.randf_range(2.0, 5.0)
+	sq.promote_officer()
 	reserves = maxi(reserves - n, 0)
 	return sq
 
@@ -228,6 +232,14 @@ func _tracer(from: Vector3, to: Vector3) -> void:
 	m.look_at_from_position((from + to) * 0.5, to, Vector3.UP)
 	get_tree().create_timer(0.07, true, false, true).timeout.connect(m.queue_free)
 	Sfx.play("crack", -18.0, 0.2)
+
+
+## A squad's officer went down (Squad._rout): it falls back a line and crawls after.
+func on_officer_killed(sniped: bool, pos: Vector3) -> void:
+	officers_down += 1
+	if sniped:
+		officers_sniped += 1
+	officer_killed.emit(sniped, pos)
 
 
 ## The captain is dead: the attack loses its head — waves come at half pace, no more air support.

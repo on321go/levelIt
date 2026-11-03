@@ -474,6 +474,23 @@ func _smoke_trench() -> void:
 	await get_tree().create_timer(2.0).timeout
 	print("[smoke] trench suppression: lead squad trench ", before, "->", (lead.obj_i if (lead and is_instance_valid(lead)) else -1),
 			" state ", (lead.state if (lead and is_instance_valid(lead)) else -1), " (FALLBACK 2)")
+	# 2b. The officer: every squad has one; a sniper round on him routs the squad
+	# (back a line, long hold, slow afterwards) and pays a token back.
+	var osq: Squad = null
+	for n in get_tree().get_nodes_in_group("squads"):
+		var s := n as Squad
+		if s and s.trench and s.officer and is_instance_valid(s.officer) and not s.officer.down \
+				and s.state != Squad.State.MOUNTED and s.state != Squad.State.BOARDING and s.obj_i >= 2:
+			osq = s
+			break
+	var o_before := osq.obj_i if osq else -1
+	var tok0 := Game.tokens
+	if osq:
+		_round_hits(osq.officer, Vector3(1, -0.5, 0).normalized(), osq.officer.global_position)
+	await get_tree().create_timer(0.6).timeout
+	print("[smoke] trench officer: squad found ", osq != null, " trench ", o_before, "->", (osq.obj_i if (osq and is_instance_valid(osq)) else -1),
+			" leaderless ", (osq.leaderless if (osq and is_instance_valid(osq)) else false), " director officers down/sniped ",
+			d.officers_down, "/", d.officers_sniped, " tokens ", tok0, "->", Game.tokens, " (expect +1)")
 	# 3. A helicopter wave: musters, flies in, lands, unloads, leaves.
 	d.waves = TrenchDirector.HELI_EVERY - 1
 	d._wave_t = 0.0
@@ -956,6 +973,18 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 			Sfx.play("sting")
 			Game.haptic(90)
 			shake = maxf(shake, 0.6))
+		director.officer_killed.connect(func(sniped: bool, pos: Vector3) -> void:
+			# The officer is the scope's target in the finale: a round on him pays
+			# a token back (the scope cost one); a bomb kill just routs the squad.
+			if sniped:
+				Game.add(800, true, pos + Vector3(0, 1, 0))
+				Game.add_tokens(1)
+				hud.toast("OFFICER SNIPED  +1 TOKEN — SQUAD ROUTS", Color("E8473A"))
+				Sfx.play("sting")
+			else:
+				Game.add(300, true, pos + Vector3(0, 1, 0))
+				hud.toast("OFFICER DOWN — SQUAD ROUTS", Color("E8A33A"))
+			_hint("officer"))
 		hud.set_front(0.0, director.reserves, 0)
 		for h in hvts:   # the captain: his death takes the head off the attack
 			h.killed.connect(func(_h: Hvt) -> void:
@@ -2184,6 +2213,7 @@ func _round_hits(b: Object, d: Vector3, at: Vector3) -> void:
 	flat = flat.normalized()
 	if b is Soldier:
 		if not (b as Soldier).down:
+			(b as Soldier).sniped = true
 			(b as Soldier).knock(flat * 9.0 + Vector3.UP * 7.0)
 	elif b is Barrel:
 		(b as Barrel).light(0.3)

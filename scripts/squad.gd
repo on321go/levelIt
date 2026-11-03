@@ -43,6 +43,8 @@ var vehicle: Vehicle = null      # transport, if any
 var trench := false              # the attack: objectives drive the FSM instead of blasts/patrols
 var objectives: Array[Vector3] = []   # anchors to take in order (toward the player)
 var obj_i := 0                   # index of the *next* objective
+var officer: Soldier = null      # trench: the leader; his death routs the squad and slows it after
+var leaderless := false
 var _last_near_t := -INF         # last blast within SUPPRESS_R of the anchor
 
 var _claims: Dictionary = {}          # Soldier -> CoverRegistry.CoverPoint
@@ -232,6 +234,30 @@ func _scatter(from: Vector3) -> void:
 		m.panic(from)
 
 
+## Trench mode: one member becomes the officer (red cap). Dropping him routs the
+## squad a trench and it advances at a crawl afterwards; a sniper round on him pays.
+func promote_officer() -> void:
+	var alive := _alive()
+	if alive.is_empty():
+		return
+	officer = alive[randi() % alive.size()]
+	officer.promote()
+
+
+func _rout() -> void:
+	var sniped := is_instance_valid(officer) and officer.sniped
+	var at := officer.global_position if is_instance_valid(officer) else anchor
+	officer = null
+	leaderless = true
+	_blast_times.clear()
+	_last_near_t = _now()                 # momentum lost
+	_fallback(anchor)
+	_hold_t = randf_range(MOVE_HOLD.x, MOVE_HOLD.y) * 1.5
+	var d := get_tree().get_first_node_in_group("director") as TrenchDirector
+	if d:
+		d.on_officer_killed(sniped, at)
+
+
 ## Trench mode: move up to the next objective (a trench line, then the berm).
 func _take_next() -> void:
 	if obj_i >= objectives.size():
@@ -240,7 +266,7 @@ func _take_next() -> void:
 	anchor = objectives[obj_i]   # the trench itself: cover points sit along it
 	obj_i += 1
 	state = State.ADVANCE
-	_hold_t = randf_range(TRENCH_HOLD.x, TRENCH_HOLD.y)
+	_hold_t = randf_range(TRENCH_HOLD.x, TRENCH_HOLD.y) * (1.6 if leaderless else 1.0)
 	_assign()
 
 
@@ -308,6 +334,9 @@ func _process(dt: float) -> void:
 		State.HOLD, State.ADVANCE, State.FALLBACK:
 			_hold_t -= dt
 			if trench:
+				if officer and (not is_instance_valid(officer) or officer.down):
+					_rout()
+					return
 				if _hold_t <= 0.0 and _now() - _last_near_t > MOMENTUM_T:
 					_take_next()
 				return
