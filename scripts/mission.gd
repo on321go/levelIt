@@ -55,9 +55,9 @@ const TIERS: Array[Dictionary] = [
 		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
 	},
 	{
-		# `size` 2 (Joey, 2026-11-02): the walled base is the 80 m core; the
-		# approaches are long roads out to a ring road with checkpoints and mini sites.
-		"name": "MILITARY BASE", "recipe": "military", "size": 2,
+		# The walled 80 m base (Joey, 2026-11-03: keep the small base as its own
+		# sector; the 160 m approaches come after the airport as a second visit).
+		"name": "MILITARY BASE", "recipe": "military",
 		"hvt_count": 3, "bases": 3, "depots": 4, "gunship": true, "apc": true,
 		"hesco": true, "tank": true,
 	},
@@ -77,6 +77,14 @@ const TIERS: Array[Dictionary] = [
 		"name": "AIRPORT", "recipe": "airport", "size": 2,
 		"hvt_count": 3, "bases": 3, "depots": 3, "gunship": true, "apc": true,
 		"tankers": true, "planes": 5,
+	},
+	{
+		# `size` 2 (Joey, 2026-11-02): the walled base is the 80 m core; the
+		# approaches are long roads out to a ring road with checkpoints and mini
+		# sites. Second visit to the base, after the airport, before the finale.
+		"name": "MILITARY APPROACHES", "recipe": "military", "size": 2,
+		"hvt_count": 3, "bases": 3, "depots": 4, "gunship": true, "apc": true,
+		"hesco": true, "tank": true,
 	},
 	{
 		# Trench line (Joey, 2026-11-02/03): the journey's finale. An attack pours
