@@ -166,9 +166,11 @@ func _ready() -> void:
 	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_best = _label(tr, "", 22, Color.WHITE)
 	_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	# Perf readout: fps · draw calls · k primitives (previous frame).
+	# Perf readout: fps · draw calls · k primitives (previous frame). Dev only —
+	# a release export (TestFlight) must not show it.
 	_perf = _label(tr, "", 22, Color.WHITE)
 	_perf.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_perf.visible = DEV
 
 	# After the mission ends and the panel is dismissed, the way out stays on screen.
 	_btn_continue = _button("NEXT MAP ▶", Color("2FAF8E"), 400, 88)
@@ -338,7 +340,7 @@ func _process(dt: float) -> void:
 	_chain_bar.value = Game.chain_fraction()
 	_chain_bar.visible = Game.mult > 1
 	_perf_t -= dt
-	if _perf_t <= 0.0:
+	if _perf_t <= 0.0 and DEV:
 		_perf_t = 0.5
 		var draws := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 		var prims := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
