@@ -76,10 +76,13 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			for s: float in [-1.0, 1.0]:
 				road_xs.append(s * (half - 10.0))
 				road_zs.append(s * (half - 10.0))
+	# Trench line: dirt tracks, not bright suburban roads (they fought the eye against the pale ground).
+	var road_c := Color("B8AE98") if recipe == "trench" else Palette.ROAD
+	var kerb_c := Palette.DIRT.lerp(Palette.LAND, 0.4) if recipe == "trench" else Palette.SIDEWALK
 	for rx in road_xs:
-		_road(world, fg, Vector3(rx, 0, 0), Vector3(ROAD_W, 0, world_size), true)
+		_road(world, fg, Vector3(rx, 0, 0), Vector3(ROAD_W, 0, world_size), true, road_c, kerb_c)
 	for rz in road_zs:
-		_road(world, fg, Vector3(0, 0, rz), Vector3(world_size, 0, ROAD_W), false)
+		_road(world, fg, Vector3(0, 0, rz), Vector3(world_size, 0, ROAD_W), false, road_c, kerb_c)
 	# Reach 30 keeps truck routes in view on the standard map; a big map's roads are the map.
 	var roads := RoadNet.new(road_xs, road_zs, (half - 6.0) if world_size > WORLD_STD + 1.0 else minf(half - 6.0, 30.0))
 	stats["roads"] = roads
@@ -584,13 +587,14 @@ static func _lot_center(center: Vector3, road_xs: Array[float], road_zs: Array[f
 	return out
 
 
-static func _road(world: Node3D, fg: FireGrid, center: Vector3, size: Vector3, along_z: bool) -> void:
+static func _road(world: Node3D, fg: FireGrid, center: Vector3, size: Vector3, along_z: bool,
+		road_c: Color = Palette.ROAD, kerb_c: Color = Palette.SIDEWALK) -> void:
 	# Roads are painted onto the terrain (flattened), not a floating box, so a
 	# strike on a road craters the road.
 	var half := Vector2(size.x * 0.5, size.z * 0.5)
 	fg.terrain.flatten_rect(center, half + Vector2(0.7, 0.7))
-	fg.clear_fuel_rect(center, half + Vector2(0.7, 0.7), Palette.SIDEWALK)
-	fg.terrain.paint_rect(center, half, Palette.ROAD)
+	fg.clear_fuel_rect(center, half + Vector2(0.7, 0.7), kerb_c)
+	fg.terrain.paint_rect(center, half, road_c)
 
 	var length := size.z if along_z else size.x
 	var n := int(length / 3.0)
@@ -853,7 +857,7 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 	rm.rings = 1
 	ring.mesh = rm
 	var ringm := StandardMaterial3D.new()
-	ringm.albedo_color = Color(0.2, 0.8, 0.5, 0.22)
+	ringm.albedo_color = Color(0.25, 0.55, 1.0, 0.32)   # blue: green vanished into the grass
 	ringm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ringm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring.material_override = ringm
@@ -866,7 +870,7 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 	lbl.pixel_size = 0.014
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.no_depth_test = true
-	lbl.modulate = Color(0.55, 1.0, 0.75, 0.95)
+	lbl.modulate = Color(0.6, 0.8, 1.0, 0.95)
 	lbl.outline_size = 12
 	lbl.position = corner + Vector3(0, 5.5, 0)
 	world.add_child(lbl)

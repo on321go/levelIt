@@ -62,7 +62,7 @@ const TIERS: Array[Dictionary] = [
 		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 1.5,
 		"hvt_count": 1, "bases": 0, "depots": 0, "gunship": false, "pool": 170, "escort": true,
 		"hints": {
-			"start": "PROTECT YOUR THREE OPERATIVES (GREEN RING, YOUR CORNER). HOLD UNTIL THE ENEMY RESERVES RUN OUT.",
+			"start": "PROTECT YOUR THREE OPERATIVES (BLUE RING, YOUR CORNER). HOLD UNTIL THE ENEMY RESERVES RUN OUT.",
 			"blast": "A BLAST NEAR A SQUAD SENDS IT BACK A TRENCH. RED DISCS = TROOPS CLOSE ENOUGH TO SHOOT YOUR BERM.",
 			"exposed": "THE CAPTAIN'S RUNNING. DROP HIM AND THE ATTACK FALTERS.",
 		},
