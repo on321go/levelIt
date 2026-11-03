@@ -438,7 +438,7 @@ func _smoke_test() -> void:
 	get_tree().quit()
 
 
-## BIU_TIER=6 BIU_SMOKE=1: the trench line — waves advance, blasts push back, breach and hold.
+## BIU_TIER=9 BIU_SMOKE=1: the trench line — waves advance, blasts push back, breach and hold.
 func _smoke_trench() -> void:
 	var d := director
 	print("[smoke] trench: director ", d != null, " routes ", d.paths.size() if d else -1, " reserves ", d.reserves if d else -1,
@@ -559,7 +559,7 @@ func cover_registry() -> CoverRegistry:
 	return get_tree().get_first_node_in_group("cover") as CoverRegistry
 
 
-## BIU_TIER=8 BIU_SMOKE=1: the oil field — four isolated leases, one race per pipeline.
+## BIU_TIER=7 BIU_SMOKE=1: the oil field — four isolated leases, one race per pipeline.
 func _smoke_oilfield() -> void:
 	var pipes: Array[Pipeline] = []
 	for n in world.get_children():
@@ -606,7 +606,7 @@ func _count_class(n: Node, _cls: String) -> int:
 	return k
 
 
-## BIU_TIER=9 BIU_SMOKE=1: the airport's traffic and fuel targets.
+## BIU_TIER=8 BIU_SMOKE=1: the airport's traffic and fuel targets.
 func _smoke_airport() -> void:
 	var af := _stats.get("airfield") as Airfield
 	print("[smoke] airport: airfield ", af != null, " planes ", af.planes.size() if af else -1, " stands taken ", af._stands_taken.size() if af else -1,

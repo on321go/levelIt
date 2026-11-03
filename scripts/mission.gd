@@ -55,19 +55,6 @@ const TIERS: Array[Dictionary] = [
 		"hvt_count": 3, "bases": 3, "depots": 2, "gunship": true, "apc": true,
 	},
 	{
-		# Trench line (Joey, 2026-11-02): no HVT — an attack pours out of the base
-		# at the top and works the trench lines toward your three operatives at
-		# the bottom. Hold until the reserves are spent; lose the last operative
-		# and the journey is over. `mode` tells Main how the sector ends.
-		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 1.5,
-		"hvt_count": 1, "bases": 0, "depots": 0, "gunship": false, "pool": 170, "escort": true,
-		"hints": {
-			"start": "PROTECT YOUR THREE OPERATIVES (BLUE RING, YOUR CORNER). HOLD UNTIL THE ENEMY RESERVES RUN OUT.",
-			"blast": "A BLAST NEAR A SQUAD SENDS IT BACK A TRENCH. RED DISCS = TROOPS CLOSE ENOUGH TO SHOOT YOUR BERM.",
-			"exposed": "THE CAPTAIN'S RUNNING. DROP HIM AND THE ATTACK FALTERS.",
-		},
-	},
-	{
 		# `size` 2 (Joey, 2026-11-02): the walled base is the 80 m core; the
 		# approaches are long roads out to a ring road with checkpoints and mini sites.
 		"name": "MILITARY BASE", "recipe": "military", "size": 2,
@@ -90,6 +77,20 @@ const TIERS: Array[Dictionary] = [
 		"name": "AIRPORT", "recipe": "airport", "size": 2,
 		"hvt_count": 3, "bases": 3, "depots": 3, "gunship": true, "apc": true,
 		"tankers": true, "planes": 5,
+	},
+	{
+		# Trench line (Joey, 2026-11-02/03): the journey's finale. An attack pours
+		# out of the far edges and works the trench lines toward your three
+		# operatives in the near corner; the captain is the one HVT. Hold until
+		# the reserves are spent; lose the last operative and the journey is over.
+		# `mode` tells Main how the sector ends.
+		"name": "TRENCH LINE", "recipe": "trench", "mode": "trench", "size": 1.5,
+		"hvt_count": 1, "bases": 0, "depots": 0, "gunship": false, "pool": 170, "escort": true,
+		"hints": {
+			"start": "PROTECT YOUR THREE OPERATIVES (BLUE RING, YOUR CORNER). HOLD UNTIL THE ENEMY RESERVES RUN OUT.",
+			"blast": "A BLAST NEAR A SQUAD SENDS IT BACK A TRENCH. RED DISCS = TROOPS CLOSE ENOUGH TO SHOOT YOUR BERM.",
+			"exposed": "THE CAPTAIN'S RUNNING. DROP HIM AND THE ATTACK FALTERS.",
+		},
 	},
 ]
 
