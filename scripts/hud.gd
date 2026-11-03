@@ -160,7 +160,7 @@ func _ready() -> void:
 	trp.add_child(tr)
 	_wreck = _label(tr, "WRECKED 0%", 30, Color.WHITE)
 	_wreck.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hvts = _label(tr, "", 26, Color("FF6A5E"))
+	_hvts = _label(tr, "", 30, Color("FF6A5E"))
 	_hvts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_seed = _label(tr, "", 22, Color.WHITE)
 	_seed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

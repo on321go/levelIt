@@ -36,6 +36,7 @@ var path_musters: Array[Vector3] = []   # where each route's squads muster (far 
 var base_pos := Vector3(-30, 0, -30)    # the main muster (front meter's zero)
 var half := 40.0
 var operatives: Array[Soldier] = []
+var goal := Vector3.ZERO                # the operatives' corner (a position: taken operatives get freed)
 var op_names: Array[String] = []
 var trucks: Array[Vehicle] = []
 var cover: CoverRegistry = null
@@ -65,7 +66,7 @@ static func create(w: Node3D, rng: RandomNumberGenerator, cov: CoverRegistry, po
 
 
 func _spawn_squad(at: Vector3, n: int, path: Array[Vector3], from_i := 0) -> Squad:
-	var sq := Squad.create(world, cover, at, n, operatives[0].global_position if not operatives.is_empty() else Vector3.ZERO)
+	var sq := Squad.create(world, cover, at, n, goal)
 	sq.trench = true
 	sq.objectives = path.duplicate()
 	sq.obj_i = from_i
@@ -133,9 +134,6 @@ func _wave() -> void:
 
 ## 0 = nothing past the base, 1 = at the operatives (by distance along the diagonal).
 func front() -> float:
-	if operatives.is_empty():
-		return 0.0
-	var goal := operatives[0].global_position
 	var total := base_pos.distance_to(goal)
 	var best := 0.0
 	for n in get_tree().get_nodes_in_group("soldiers"):
@@ -173,9 +171,8 @@ func _shoot_berm() -> void:
 		if is_instance_valid(c) and not c.released:
 			alive.append(c)
 	take_r = lerpf(TAKE_R, TAKE_R_MAX, 1.0 - float(alive.size()) / float(_berm_total))
-	if alive.is_empty() or operatives.is_empty():
+	if alive.is_empty():
 		return
-	var goal := operatives[0].global_position
 	for n in get_tree().get_nodes_in_group("squads"):
 		var s := n as Squad
 		if s == null or not s.trench or s.state == Squad.State.MOUNTED or s.state == Squad.State.BOARDING:
@@ -192,6 +189,30 @@ func _shoot_berm() -> void:
 				target = c
 		_tracer(who.global_position + Vector3(0, 1.0, 0), target.global_position + Vector3(_rng.randf_range(-0.6, 0.6), 0.3, _rng.randf_range(-0.6, 0.6)))
 		target.damage(0.4, who.global_position, 0.5)
+
+
+static var _threat_mat: StandardMaterial3D = null
+
+func _threat_disc() -> MeshInstance3D:
+	if _threat_mat == null:
+		_threat_mat = StandardMaterial3D.new()
+		_threat_mat.albedo_color = Color(0.95, 0.2, 0.15, 0.55)
+		_threat_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_threat_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var d := MeshInstance3D.new()
+	d.name = "Threat"
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.85
+	cm.bottom_radius = 0.85
+	cm.height = 0.02
+	cm.radial_segments = 16
+	cm.rings = 1
+	d.mesh = cm
+	d.material_override = _threat_mat
+	d.position = Vector3(0, -0.42, 0)   # the soldier's origin sits at the hips
+	d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	d.top_level = false
+	return d
 
 
 func _tracer(from: Vector3, to: Vector3) -> void:
@@ -251,6 +272,18 @@ func _process(dt: float) -> void:
 	if _check_t > 0.0:
 		return
 	_check_t = 0.4
+	# Threat marks: a red disc under every attacker close enough to be shooting at the corner.
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var s := n as Soldier
+		if s == null or s.role != Soldier.Role.MILITARY or s.hold_post:
+			continue
+		var near := not s.down and not s.mounted and s.global_position.distance_to(goal) < FIRE_RANGE
+		var disc := s.get_node_or_null("Threat") as MeshInstance3D
+		if near and disc == null:
+			disc = _threat_disc()
+			s.add_child(disc)
+		elif disc:
+			disc.visible = near
 	# Operatives: an attacker in reach takes one.
 	for i in operatives.size():
 		var op := operatives[i]

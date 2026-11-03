@@ -500,7 +500,7 @@ func _smoke_trench() -> void:
 	for c in d.berm:
 		if is_instance_valid(c) and not c.released:
 			bags0 += 1
-	var shooters := Squad.create(world, cover_registry(), d.operatives[0].global_position + Vector3(-14, 0, -14), 6, Vector3.ZERO)
+	var shooters := Squad.create(world, cover_registry(), d.goal + Vector3(-14, 0, -14), 6, Vector3.ZERO)
 	shooters.trench = true
 	shooters.objectives = [shooters.anchor]
 	shooters.obj_i = 1
@@ -521,9 +521,14 @@ func _smoke_trench() -> void:
 		await get_tree().create_timer(0.3).timeout
 		cap_ok = d.captain_down
 	print("[smoke] trench captain: present ", not hvts.is_empty(), " killed → attack falters ", cap_ok)
-	# 5. Breach: a squad on the operatives.
+	# 5. Breach: clear the field first (the advance may have reached the corner by now), then a squad on the operatives.
+	for n in get_tree().get_nodes_in_group("soldiers"):
+		var s := n as Soldier
+		if s and s.role == Soldier.Role.MILITARY and not s.hold_post and not s.down:
+			s.knock(Vector3.UP * 5.0)
+	await get_tree().create_timer(0.5).timeout
 	var lost0 := d.lost
-	var sq := Squad.create(world, cover_registry(), d.operatives[0].global_position + Vector3(0, 0, -2.0), 4, Vector3.ZERO)
+	var sq := Squad.create(world, cover_registry(), d.goal + Vector3(-2.0, 0, 0), 4, Vector3.ZERO)
 	await get_tree().create_timer(1.5).timeout
 	print("[smoke] trench breach: operatives lost ", lost0, "->", d.lost, " mission over ", _mission_over)
 	for m in sq.members:

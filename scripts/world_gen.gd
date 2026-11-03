@@ -842,6 +842,34 @@ static func _trench_field(world: Node3D, rng: RandomNumberGenerator, fg: FireGri
 	director.berm.append(_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-1, 0.25, -4.5), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25))
 	director.berm.append(_prop(world, Vector3(2.2, 0.5, 0.5), corner + Vector3(-4.5, 0.25, -1), Palette.SANDBAG, 2.0, 0.9, false, -PI * 0.25))
 	director._berm_total = maxi(director.berm.size(), 1)
+	director.goal = corner
+	# Say where they are: a green ring under the corner and a label over it.
+	var ring := MeshInstance3D.new()
+	var rm := CylinderMesh.new()
+	rm.top_radius = 7.5
+	rm.bottom_radius = 7.5
+	rm.height = 0.02
+	rm.radial_segments = 40
+	rm.rings = 1
+	ring.mesh = rm
+	var ringm := StandardMaterial3D.new()
+	ringm.albedo_color = Color(0.2, 0.8, 0.5, 0.22)
+	ringm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ringm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = ringm
+	ring.position = corner + Vector3(0, 0.06, 0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(ring)
+	var lbl := Label3D.new()
+	lbl.text = "YOUR OPERATIVES"
+	lbl.font_size = 56
+	lbl.pixel_size = 0.014
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = Color(0.55, 1.0, 0.75, 0.95)
+	lbl.outline_size = 12
+	lbl.position = corner + Vector3(0, 5.5, 0)
+	world.add_child(lbl)
 	stats["director"] = director
 
 
