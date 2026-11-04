@@ -13,7 +13,6 @@ static var debris_contacts := 0   # smoke diagnostics: contact reports from fall
 static var debris_hits := 0
 static var debris_dmg := 0.0
 static var debris_targets: Dictionary = {}   # Building → damage dealt (diagnostics)
-static var debris_per_chunk: Dictionary = {}   # Chunk → [damage, hits] (diagnostics)
 const DEBRIS_HITS := 4     # hits one piece can deal before it's spent
 
 signal lost(chunk: Chunk)   # shattered or burnt through (owners other than Building listen)
@@ -119,10 +118,6 @@ func _on_body_entered(body: Node) -> void:
 	debris_hits += 1
 	debris_dmg += amount
 	debris_targets[o.building] = float(debris_targets.get(o.building, 0.0)) + amount
-	var rec: Array = debris_per_chunk.get(o, [0.0, 0])
-	rec[0] = float(rec[0]) + amount
-	rec[1] = int(rec[1]) + 1
-	debris_per_chunk[o] = rec
 	o.call_deferred("damage", amount, global_position, 0.9, true)
 	lost.emit(self)
 	Game.add(10)

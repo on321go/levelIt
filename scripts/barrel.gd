@@ -6,6 +6,8 @@ extends RigidBody3D
 signal detonated(pos: Vector3, radius: float, power: float)
 
 var fuse := -1.0
+var label := ""            # what the toast calls it ("BOILER", "CAR"); "" = by blast size
+var pays_token := true     # cars don't (a parking deck would be a token mine)
 var _scale := 1.0
 var _blown := false
 var _check_t := 0.0
@@ -93,6 +95,6 @@ func _physics_process(dt: float) -> void:
 
 func _detonate() -> void:
 	_blown = true
-	Game.add(300 if _scale < 1.5 else 800, true, global_position)
+	Game.add((150 if _scale < 0.8 else 300) if _scale < 1.5 else 800, true, global_position)
 	detonated.emit(global_position, 5.5 * sqrt(_scale), 1.5 * sqrt(_scale))
 	queue_free()

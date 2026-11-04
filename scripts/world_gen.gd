@@ -1446,14 +1446,14 @@ const FACTORY := {
 }
 const TOWER := {
 	"w": Vector2(4.8, 5.8), "d": Vector2(4.8, 5.8), "floors": Vector2i(4, 8), "floor_h": 2.8,   # 4–8 since 2026-11-04 (was 3–5)
-	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.4,
+	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.4, "boiler": true,
 	"pillar": 0.55, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(0, 2), "barrels": 0.1,
 	"walls": [Color("6E7E88"), Color("8FA3AD"), Color("C8C2B4"), Color("5E6A70")],
 	"roofs": [Color("3F4A52"), Color("56656D")],
 }
 const OFFICE := {
 	"w": Vector2(6.4, 7.8), "d": Vector2(4.8, 6.0), "floors": Vector2i(2, 3), "floor_h": 2.8,
-	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.2,
+	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.2, "boiler": true,
 	"pillar": 0.5, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(1, 2), "barrels": 0.15,
 	"walls": [Color("D9D4C0"), Color("B9AE9C"), Color("8FA3AD"), Color("E8E2D6")],
 	"roofs": [Color("56656D"), Color("7B848A")],
@@ -1667,6 +1667,14 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 		world.add_child(sol)
 		stats["soldiers"] = int(stats["soldiers"]) + 1
 
+	if bool(spec.get("boiler", false)):
+		# Hidden fuel (2026-11-04, Downtown): a boiler in the ground floor that
+		# the collapse lights — bringing a tower down pays a token after a beat.
+		var boil := Barrel.create(lot + Vector3(-w * 0.2, 0, d * 0.15))
+		boil.label = "BOILER"
+		world.add_child(boil)
+		b.boiler = boil
+		stats["barrels"] = int(stats["barrels"]) + 1
 	if rng.randf() < float(spec["barrels"]):
 		var sx := -1.0 if rng.randf() < 0.5 else 1.0
 		var base := lot + Vector3(sx * (w * 0.5 + 1.0), 0, -d * 0.5 + 0.6)
@@ -1792,6 +1800,13 @@ static func _parking(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, co
 	for i in rng.randi_range(2, 4):
 		var p := lot + Vector3(-2.6 + i * 1.7, 0.4, rng.randf_range(-1.2, 1.2))
 		_prop(world, Vector3(1.4, 0.8, 3.2), p, cols[rng.randi() % cols.size()], 2.5, 0.7)
+		# Every car is a small tank of fuel (2026-11-04): a hit on the deck chains
+		# across it. No token — a parking structure would be a token mine.
+		var tank := Barrel.create(Vector3(p.x, 0, p.z), 0.6)
+		tank.label = "CAR"
+		tank.pays_token = false
+		world.add_child(tank)
+		stats["barrels"] = int(stats["barrels"]) + 1
 	for k in rng.randi_range(0, 1):
 		var pos := lot + Vector3(rng.randf_range(-3.0, 3.0), 0, d * 0.5 + 1.3)
 		world.add_child(Soldier.create(Soldier.Role.INFANTRY, pos))

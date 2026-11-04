@@ -607,6 +607,8 @@ func _smoke_dominoes() -> void:
 		print("[smoke] dominoes: no tall pair")
 		return
 	var dir := (nb.global_position - a.global_position).normalized()
+	var had_boiler := a.boiler != null and is_instance_valid(a.boiler)
+	var tok_before := Game.tokens
 	var down0 := buildings_down
 	var t0 := Game.score
 	explode(a.global_position - dir * 1.0 + Vector3(0, 0.5, 0), 7.0, 1.0)   # just off-centre on the far side: lean toward the neighbour
@@ -626,17 +628,13 @@ func _smoke_dominoes() -> void:
 			spent += 1
 	var spread: Array[String] = []
 	for k in Chunk.debris_targets:
+		if not is_instance_valid(k):
+			continue
 		var tb := k as Building
-		if tb and is_instance_valid(tb):
+		if tb:
 			spread.append("%s%df@%.0fm:%.1f" % ["NB " if tb == nb else "", tb.floors, tb.global_position.distance_to(a.global_position), float(Chunk.debris_targets[k])])
 	print("[smoke] dominoes spread: ", spread)
-	var per: Array[String] = []
-	for k in Chunk.debris_per_chunk:
-		var ck := k as Chunk
-		if ck and is_instance_valid(ck) and (ck.building == nb or ck._home == nb or ck.released):
-			var rec: Array = Chunk.debris_per_chunk[k]
-			per.append("%s f%d hp%.1f dmg%.1f x%d %s" % [Chunk.Kind.keys()[ck.kind], ck.floor_idx, ck.hp, float(rec[0]), int(rec[1]), "dead" if ck.released else "up"])
-	print("[smoke] dominoes per-chunk: ", per)
+	print("[smoke] dominoes fuel: first tower had a boiler ", had_boiler, " blown by the collapse ", had_boiler and not is_instance_valid(a.boiler), " tokens ", tok_before, "->", Game.tokens)
 	print("[smoke] dominoes: tall ", talls.size(), " pair ", a.floors, "f/", nb.floors, "f at ", snappedf(best, 0.1), " m: first down ", a.is_collapsed,
 			" neighbour down ", nb.is_collapsed, " by debris ", nb.by_debris, " collapses ", buildings_down - down0, " toppled ", toppled,
 			" pieces that hit something ", spent, " contacts ", Chunk.debris_contacts, " hits ", Chunk.debris_hits, " dmg ", snappedf(Chunk.debris_dmg, 0.1), " neighbour floors standing ", nb.floors_standing, "/", nb.floors, " chunks left ", nb.chunks.size(), "/", nb.chunks_total, " score +", Game.score - t0)
@@ -1026,6 +1024,10 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	_bake_ms = int(stats.get("bake_ms", 0))
 	buildings_down = 0
 	toppled = 0
+	Chunk.debris_contacts = 0
+	Chunk.debris_hits = 0
+	Chunk.debris_dmg = 0.0
+	Chunk.debris_targets.clear()
 	var top_y := 0.0   # tallest roof on the map → the drones' flight ceiling
 	for b in get_tree().get_nodes_in_group("buildings"):
 		if b is Building:
@@ -1038,7 +1040,10 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 				top_y = maxf(top_y, c.global_position.y + 1.0)
 	Drone.cruise_alt = maxf(Drone.CRUISE_ALT, top_y + 3.0)
 	for bar in get_tree().get_nodes_in_group("barrels"):   # Barrel, Vehicle, Airfield (planes relay through it)
-		if bar.has_signal("detonated"):
+		if bar is Barrel:
+			var brl := bar as Barrel
+			brl.detonated.connect(func(p: Vector3, r: float, pw: float) -> void: _on_barrel(p, r, pw, brl.label, brl.pays_token))
+		elif bar.has_signal("detonated"):
 			bar.detonated.connect(_on_barrel)
 	hvts = stats["hvts"]
 	roads = stats["roads"]
@@ -1933,12 +1938,15 @@ func explode(pos: Vector3, radius: float, power: float) -> void:
 
 # ---------------------------------------------------------------- events
 
-func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
-	Game.add_tokens(1)
-	Sfx.play("ding", -4.0, 0.0)
+func _on_barrel(pos: Vector3, radius: float, power: float, label := "", pays := true) -> void:
 	# Name the big ones so a tanker or silo going up reads as the event it is.
-	var what := "SILO" if radius >= 8.0 else ("AIRLINER" if radius >= 6.5 else ("TANKER" if radius >= 6.0 else "KABOOM"))
-	hud.toast("%s  +1 TOKEN" % what, Color("E8742F"))
+	var what := label if label != "" else ("SILO" if radius >= 8.0 else ("AIRLINER" if radius >= 6.5 else ("TANKER" if radius >= 6.0 else "KABOOM")))
+	if pays:
+		Game.add_tokens(1)
+		Sfx.play("ding", -4.0, 0.0)
+		hud.toast("%s  +1 TOKEN" % what, Color("E8742F"))
+	else:
+		hud.toast(what, Color("E8742F"))
 	explode(pos, radius, power)
 
 

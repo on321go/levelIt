@@ -20,6 +20,7 @@ var floors := 1               # set by WorldGen._structure
 var tall := false             # floors >= TALL_FLOORS (WorldGen sets it)
 var by_debris := false        # this collapse was caused by another building's falling pieces
 var floors_standing := 1      # after a shear, how many floors are left
+var boiler: Barrel = null     # hidden fuel in the ground floor; the collapse lights it (towers/offices)
 var _floor_n: Dictionary = {}       # floor → structural chunks standing (pillars, walls, slab)
 var _floor_total: Dictionary = {}   # floor → built
 var _damaged := false
@@ -171,6 +172,8 @@ func collapse(from: Vector3 = Vector3.INF, debris := false) -> void:
 			if tall:
 				imp += lean * TOPPLE_V * clampf(c.position.y / height, 0.45, 1.0) * c.mass   # the whole upper body goes sideways, not just the top
 			c.release(imp)
+	if boiler and is_instance_valid(boiler):
+		boiler.light(0.8 + randf() * 0.6)   # the boom under the rubble
 	# A sheared tower already paid for the floors it lost.
 	Game.add(int(collapse_value() * float(floors_standing) / float(floors)), true, global_position + Vector3(0, 3, 0))
 	Sfx.play("rumble", -2.0)
