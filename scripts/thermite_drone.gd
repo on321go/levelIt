@@ -19,7 +19,7 @@ var _pour_t := 0.0
 var _drip_t := 0.0
 var _leaving := false
 var _exit := Vector3.ZERO
-var _hover_y := CRUISE_ALT
+var _hover_y := CRUISE_ALT   # the pour height is from the roof, never the map ceiling
 var _wob := 0.0
 var _drops: Array[Dictionary] = []   # {"m": MeshInstance3D, "p": Vector3}
 
@@ -31,9 +31,9 @@ static func launch_thermite(parent: Node, from_edge: Vector3, to: Vector3) -> Th
 	d._recolour()
 	d.add_to_group("drones")
 	parent.add_child(d)
-	d.global_position = from_edge + Vector3(0, CRUISE_ALT, 0)
-	d._exit = from_edge + Vector3(0, CRUISE_ALT + 4.0, 0)
-	d.look_at(Vector3(to.x, CRUISE_ALT, to.z), Vector3.UP)
+	d.global_position = from_edge + Vector3(0, cruise_alt, 0)
+	d._exit = from_edge + Vector3(0, cruise_alt + 4.0, 0)
+	d.look_at(Vector3(to.x, cruise_alt, to.z), Vector3.UP)
 	d._loop = Sfx.attach_loop(d, "buzz", -14.0, randf_range(0.8, 1.0))
 	Sfx.play("whoosh", -8.0)
 	return d
@@ -77,15 +77,17 @@ func _process(dt: float) -> void:
 			queue_free()
 			return
 	elif not _arrived:
-		aim = Vector3(target.x, CRUISE_ALT, target.z)
+		aim = Vector3(target.x, cruise_alt, target.z)
 		if Vector2(aim.x - global_position.x, aim.z - global_position.z).length() < 0.6:
 			_arrived = true
-			_hover_y = maxf(CRUISE_ALT, _surface_y() + HOVER_CLEAR)
+			_hover_y = maxf(CRUISE_ALT, _surface_y() + HOVER_CLEAR)   # drop from the ceiling to just over the roof
 			_drip_t = 0.2
 	else:
-		_pour_t += dt
-		_drip_t -= dt
-		if _drip_t <= 0.0:
+		var settled := global_position.y < _hover_y + 0.8   # still dropping from the ceiling: no pour yet
+		if settled:
+			_pour_t += dt
+			_drip_t -= dt
+		if settled and _drip_t <= 0.0:
 			_drip_t = DRIP_T
 			_spawn_drop()
 		if _pour_t >= DRIP_TIME:
@@ -97,7 +99,7 @@ func _process(dt: float) -> void:
 	if dist < 0.02:
 		return
 	dir /= dist
-	var spd := SPEED if (not _arrived or _leaving) else 4.0
+	var spd := SPEED if (not _arrived or _leaving or global_position.y > _hover_y + 0.8) else 4.0
 	global_position += dir * minf(spd * dt, dist)
 	if not _arrived or _leaving:
 		var cur := -global_transform.basis.z

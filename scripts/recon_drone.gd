@@ -27,9 +27,9 @@ static func launch_recon(parent: Node, from_edge: Vector3, to: Vector3) -> Recon
 	d._recolour()
 	d.add_to_group("drones")
 	parent.add_child(d)
-	d.global_position = from_edge + Vector3(0, CRUISE_ALT, 0)
-	d._exit = from_edge + Vector3(0, CRUISE_ALT + 4.0, 0)
-	d.look_at(Vector3(to.x, CRUISE_ALT, to.z), Vector3.UP)
+	d.global_position = from_edge + Vector3(0, cruise_alt, 0)
+	d._exit = from_edge + Vector3(0, cruise_alt + 4.0, 0)
+	d.look_at(Vector3(to.x, cruise_alt, to.z), Vector3.UP)
 	d._loop = Sfx.attach_loop(d, "buzz", -16.0, 1.3)
 	Sfx.play("whoosh", -10.0)
 	return d
@@ -55,7 +55,7 @@ func _process(dt: float) -> void:
 			queue_free()
 			return
 	elif not _arrived:
-		aim = Vector3(target.x, CRUISE_ALT, target.z)
+		aim = Vector3(target.x, cruise_alt, target.z)
 		if global_position.distance_to(aim) < ORBIT_R + 0.5:
 			_arrived = true
 			_ping_t = 0.0
@@ -68,7 +68,7 @@ func _process(dt: float) -> void:
 		if _scan_t >= SCAN_TIME:
 			_leaving = true
 		_ang += ORBIT_SPEED * dt
-		aim = Vector3(target.x, CRUISE_ALT, target.z) + Vector3(cos(_ang), 0, sin(_ang)) * ORBIT_R
+		aim = Vector3(target.x, cruise_alt, target.z) + Vector3(cos(_ang), 0, sin(_ang)) * ORBIT_R
 	var dir := aim - global_position
 	var dist := dir.length()
 	if dist < 0.05:

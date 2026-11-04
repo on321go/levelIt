@@ -6,7 +6,11 @@ extends Node3D
 
 signal impact(pos: Vector3)
 
-const CRUISE_ALT := 7.0
+const CRUISE_ALT := 7.0          # the suburb default
+## Flight ceiling for every drone on the current map: Main sets it from the
+## tallest roof after generation (2026-11-04: on Downtown the fly-in at 7 m
+## went straight through the towers, so a thermite pour was never seen).
+static var cruise_alt := CRUISE_ALT
 const SPEED := 26.0
 const DIVE_DIST := 6.0
 
@@ -26,8 +30,8 @@ static func launch(parent: Node, from_edge: Vector3, to: Vector3) -> Drone:
 	d._build()
 	d.add_to_group("drones")
 	parent.add_child(d)
-	d.global_position = from_edge + Vector3(0, CRUISE_ALT, 0)
-	d.look_at(Vector3(to.x, CRUISE_ALT, to.z), Vector3.UP)
+	d.global_position = from_edge + Vector3(0, cruise_alt, 0)
+	d.look_at(Vector3(to.x, cruise_alt, to.z), Vector3.UP)
 	d._loop = Sfx.attach_loop(d, "buzz", -14.0, randf_range(0.9, 1.15))
 	Sfx.play("whoosh", -8.0)
 	return d
@@ -103,7 +107,7 @@ func _process(dt: float) -> void:
 		_diving = false
 		if dist_flat < 2.5:
 			_hold_ang += dt * 2.2
-			flat = Vector3(target.x, CRUISE_ALT, target.z) + Vector3(cos(_hold_ang), 0, sin(_hold_ang)) * 2.0
+			flat = Vector3(target.x, cruise_alt, target.z) + Vector3(cos(_hold_ang), 0, sin(_hold_ang)) * 2.0
 	elif not _diving and dist_flat <= DIVE_DIST:
 		_diving = true
 	var aim := target if _diving else flat

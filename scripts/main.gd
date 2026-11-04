@@ -235,7 +235,7 @@ func _smoke_test() -> void:
 		if n is Building and (n as Building).chunks.size() > 10:
 			tgt = (n as Node3D).global_position
 			break
-	print("[smoke] target ", tgt, " buildings ", buildings_total)
+	print("[smoke] target ", tgt, " buildings ", buildings_total, " drone ceiling ", snappedf(Drone.cruise_alt, 0.1))
 	print("[smoke] load: ", _load_line())
 	var bs0 := _bake_stats()
 	print("[smoke] bake: ", bs0["baked"], " of ", bs0["buildings"], " buildings baked, ", bs0["hidden"], "/", bs0["chunks"],
@@ -955,9 +955,13 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	buildings_total = int(stats["buildings"])
 	_bake_ms = int(stats.get("bake_ms", 0))
 	buildings_down = 0
+	var top_y := 0.0   # tallest roof on the map → the drones' flight ceiling
 	for b in get_tree().get_nodes_in_group("buildings"):
 		if b is Building:
 			b.collapsed.connect(_on_building_collapsed)
+			for c in (b as Building).chunks:
+				top_y = maxf(top_y, c.global_position.y + 1.0)
+	Drone.cruise_alt = maxf(Drone.CRUISE_ALT, top_y + 3.0)
 	for bar in get_tree().get_nodes_in_group("barrels"):   # Barrel, Vehicle, Airfield (planes relay through it)
 		if bar.has_signal("detonated"):
 			bar.detonated.connect(_on_barrel)
