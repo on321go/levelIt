@@ -256,7 +256,20 @@ static func generate(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, wo
 			"downtown":
 				# Towers and offices (compound/base candidates), shop rows, parking
 				# structures, a couple of fuel depots, plazas. Verticality is the point.
-				if r < 0.12:
+				# The core (2026-11-04): the middle 4×4 lots are mostly towers packed a
+				# cell apart, so a toppling one lands on the next — the dominoes block.
+				var core := absf(lot.x) < 22.0 and absf(lot.z) < 22.0
+				if core and r < 0.68:
+					_structure(world, rng, fg, cover, lot, TOWER, false, stats)
+					house_lots.append(lot)
+				elif core and r < 0.9:
+					_structure(world, rng, fg, cover, lot, OFFICE, not station_done, stats)
+					if station_done:
+						house_lots.append(lot)
+					station_done = true
+				elif core:
+					_plaza(world, rng, fg, cover, lot, stats)
+				elif r < 0.08:
 					_structure(world, rng, fg, cover, lot, TOWER, false, stats)
 					house_lots.append(lot)
 				elif r < 0.32:
@@ -1432,7 +1445,7 @@ const FACTORY := {
 	"roofs": [Color("3F4A52"), Color("56656D")],
 }
 const TOWER := {
-	"w": Vector2(4.8, 5.8), "d": Vector2(4.8, 5.8), "floors": Vector2i(3, 5), "floor_h": 2.8,
+	"w": Vector2(4.8, 5.8), "d": Vector2(4.8, 5.8), "floors": Vector2i(4, 8), "floor_h": 2.8,   # 4–8 since 2026-11-04 (was 3–5)
 	"roof": "flat", "windows": "band", "chimney": "ac", "hp": 1.4,
 	"pillar": 0.55, "wall_t": 0.3, "yard": "asphalt", "civ": Vector2i(0, 2), "barrels": 0.1,
 	"walls": [Color("6E7E88"), Color("8FA3AD"), Color("C8C2B4"), Color("5E6A70")],
@@ -1539,6 +1552,9 @@ static func _structure(world: Node3D, rng: RandomNumberGenerator, fg: FireGrid, 
 	var b := Building.new()
 	b.position = lot
 	b.half_extents = Vector2(w, d) * 0.5
+	b.floors = floors
+	b.floors_standing = floors
+	b.tall = floors >= Building.TALL_FLOORS
 	world.add_child(b)
 	b.add_to_group("buildings")
 

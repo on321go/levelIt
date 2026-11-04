@@ -7,6 +7,14 @@ extends RigidBody3D
 enum Kind { PILLAR, WALL, SLAB, ROOF, DECOR }
 
 const FAST_BURN := 1.6   # thermite burn-through time
+const DEBRIS_MASS := 2.0   # released pieces at least this heavy (tall buildings only) hurt what they hit
+const DEBRIS_P_MIN := 10.0 # mass × speed below this is a bump, not a hit
+static var debris_contacts := 0   # smoke diagnostics: contact reports from falling pieces
+static var debris_hits := 0
+static var debris_dmg := 0.0
+static var debris_targets: Dictionary = {}   # Building → damage dealt (diagnostics)
+static var debris_per_chunk: Dictionary = {}   # Chunk → [damage, hits] (diagnostics)
+const DEBRIS_HITS := 4     # hits one piece can deal before it's spent
 
 signal lost(chunk: Chunk)   # shattered or burnt through (owners other than Building listen)
 
@@ -26,6 +34,9 @@ var _landed_fire := false
 var _fast := false          # thermite: short burn, eager spread
 var _flame: GPUParticles3D = null
 var _fire_grid: FireGrid = null
+var _home: Building = null   # the building this piece fell off (its own chunks are never debris targets)
+var _hits_left := 0
+var _prev_v := Vector3.ZERO   # velocity before the last step: contacts are reported after the solver has killed it
 
 
 func _ready() -> void:
@@ -48,6 +59,14 @@ func release(impulse: Vector3 = Vector3.ZERO) -> void:
 	released = true
 	if building:
 		building.show_chunk(self)   # back to its own meshes; the bake drops it
+		if building.tall and mass >= DEBRIS_MASS:
+			# Falling tower pieces damage the frozen chunks of *other* buildings
+			# (2026-11-04, Downtown dominoes). Light pieces and low buildings don't.
+			_home = building
+			_hits_left = DEBRIS_HITS
+			contact_monitor = true
+			max_contacts_reported = 4
+			body_entered.connect(_on_body_entered)
 	freeze = false
 	# Set velocities directly: an impulse applied in the unfreeze frame can be
 	# swallowed by Jolt (same issue as Soldier.knock), and a swallowed impulse
@@ -62,15 +81,15 @@ func release(impulse: Vector3 = Vector3.ZERO) -> void:
 	get_tree().create_timer(9.0 + randf() * 4.0).timeout.connect(_fade_out)
 
 
-func damage(amount: float, from: Vector3, power: float) -> void:
+func damage(amount: float, from: Vector3, power: float, debris := false) -> void:
 	if _dead:
 		return
 	hp -= amount
 	if hp <= 0.0:
-		shatter(from, power)
+		shatter(from, power, debris)
 
 
-func shatter(from: Vector3, power: float) -> void:
+func shatter(from: Vector3, power: float, debris := false) -> void:
 	if _dead:
 		return
 	_dead = true
@@ -78,8 +97,33 @@ func shatter(from: Vector3, power: float) -> void:
 	dir.y = absf(dir.y) + 1.5
 	release(dir.normalized() * power * mass * 3.0)
 	if building:
-		building.on_chunk_lost(self)
+		building.on_chunk_lost(self, from, debris)
 		building = null
+
+
+## A falling tower piece landed on something. If it's a frozen chunk of another
+## building and we're moving with enough momentum, it takes damage (deferred:
+## we're inside the physics step's contact report).
+func _on_body_entered(body: Node) -> void:
+	if _hits_left <= 0:
+		return
+	var o := body as Chunk
+	if o == null or o.released or o.building == null or o.building == _home:
+		return
+	debris_contacts += 1
+	var p := mass * maxf(_prev_v.length(), linear_velocity.length())
+	if p < DEBRIS_P_MIN:
+		return
+	_hits_left -= 1
+	var amount := clampf(p / 12.0, 0.6, 2.2)
+	debris_hits += 1
+	debris_dmg += amount
+	debris_targets[o.building] = float(debris_targets.get(o.building, 0.0)) + amount
+	var rec: Array = debris_per_chunk.get(o, [0.0, 0])
+	rec[0] = float(rec[0]) + amount
+	rec[1] = int(rec[1]) + 1
+	debris_per_chunk[o] = rec
+	o.call_deferred("damage", amount, global_position, 0.9, true)
 	lost.emit(self)
 	Game.add(10)
 
@@ -113,6 +157,8 @@ func ignite(fast := false) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if _hits_left > 0:
+		_prev_v = linear_velocity
 	if burning:
 		_burn_t -= dt
 		_spread_t -= dt

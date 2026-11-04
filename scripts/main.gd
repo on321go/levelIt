@@ -59,6 +59,7 @@ var seed_value := 0
 var world_size := WORLD  # play-area side in metres for the current map (from the tier's `size`)
 var buildings_total := 0
 var buildings_down := 0
+var toppled := 0            # collapses caused by another building's debris (dominoes)
 
 var weapon: Weapon = Weapon.DRONE   # new games start on the free weapon
 var cooldown := 0.0
@@ -230,6 +231,11 @@ func _smoke_test() -> void:
 		await _smoke_trench()
 		get_tree().quit()
 		return
+	if String(Mission.tier(tier).get("recipe", "")) == "downtown":
+		await _smoke_dominoes()
+		if OS.has_environment("BIU_QUICK"):   # just the dominoes step (seed comparisons)
+			get_tree().quit()
+			return
 	var tgt := Vector3.ZERO
 	for n in get_tree().get_nodes_in_group("buildings"):
 		if n is Building and (n as Building).chunks.size() > 10:
@@ -320,6 +326,12 @@ func _smoke_test() -> void:
 		if (c as Chunk).released:
 			loose += 1
 	print("[smoke] tomahawk at ", tgt, ": released chunks ", loose, " score ", Game.score - t0)
+	await get_tree().create_timer(3.0).timeout
+	var tall_n := 0
+	for b in get_tree().get_nodes_in_group("buildings"):
+		if (b as Building).tall:
+			tall_n += 1
+	print("[smoke] dominoes: tall buildings ", tall_n, ", collapsed after the tomahawk ", buildings_down - down0, " of which toppled by debris ", toppled, " (ceiling ", snappedf(Drone.cruise_alt, 0.1), ")")
 	print("[smoke] bake after tomahawk: collapsed ", buildings_down - down0, ", ", bs1["baked"], " baked, ", bs1["hidden"], "/", bs1["chunks"],
 			" chunks in bakes, collapsed-but-still-baked ", bs1["stale"], ", released-but-hidden ", bs1["released_hidden"])
 	var g := GunRun.launch(self, tgt + Vector3(-14, 0, 10), tgt + Vector3(14, 0, 10))
@@ -570,6 +582,64 @@ func _smoke_trench() -> void:
 	print("[smoke] trench hold: attackers ", d.attackers_alive(), " mission over ", _mission_over, " success ", _last_success,
 			" continue '", hud._btn_continue.text, "'")
 	print("[smoke] trench done: ", _load_line())
+
+
+## Downtown: a Tomahawk on a tall building with a tall neighbour must topple it
+## into the neighbour and bring that one down too (debris damage).
+func _smoke_dominoes() -> void:
+	var talls: Array[Building] = []
+	for n in get_tree().get_nodes_in_group("buildings"):
+		var b := n as Building
+		if b and b.tall:
+			talls.append(b)
+	var a: Building = null
+	var nb: Building = null
+	var best := INF
+	for x in talls:
+		for y in talls:
+			if x != y and x.floors >= 4 and y.floors >= 4:
+				var dd := x.global_position.distance_to(y.global_position)
+				if dd < best:
+					best = dd
+					a = x
+					nb = y
+	if a == null:
+		print("[smoke] dominoes: no tall pair")
+		return
+	var dir := (nb.global_position - a.global_position).normalized()
+	var down0 := buildings_down
+	var t0 := Game.score
+	explode(a.global_position - dir * 1.0 + Vector3(0, 0.5, 0), 7.0, 1.0)   # just off-centre on the far side: lean toward the neighbour
+	var hits := 0
+	for i in 10:
+		await get_tree().create_timer(0.5).timeout
+		for c in get_tree().get_nodes_in_group("chunks"):
+			var ch := c as Chunk
+			if ch and ch.released and ch._home != null and ch._hits_left < Chunk.DEBRIS_HITS:
+				hits += 1
+		if nb.is_collapsed:
+			break
+	var spent := 0
+	for c in get_tree().get_nodes_in_group("chunks"):
+		var ch := c as Chunk
+		if ch and ch.released and ch._home != null and ch._hits_left < Chunk.DEBRIS_HITS:
+			spent += 1
+	var spread: Array[String] = []
+	for k in Chunk.debris_targets:
+		var tb := k as Building
+		if tb and is_instance_valid(tb):
+			spread.append("%s%df@%.0fm:%.1f" % ["NB " if tb == nb else "", tb.floors, tb.global_position.distance_to(a.global_position), float(Chunk.debris_targets[k])])
+	print("[smoke] dominoes spread: ", spread)
+	var per: Array[String] = []
+	for k in Chunk.debris_per_chunk:
+		var ck := k as Chunk
+		if ck and is_instance_valid(ck) and (ck.building == nb or ck._home == nb or ck.released):
+			var rec: Array = Chunk.debris_per_chunk[k]
+			per.append("%s f%d hp%.1f dmg%.1f x%d %s" % [Chunk.Kind.keys()[ck.kind], ck.floor_idx, ck.hp, float(rec[0]), int(rec[1]), "dead" if ck.released else "up"])
+	print("[smoke] dominoes per-chunk: ", per)
+	print("[smoke] dominoes: tall ", talls.size(), " pair ", a.floors, "f/", nb.floors, "f at ", snappedf(best, 0.1), " m: first down ", a.is_collapsed,
+			" neighbour down ", nb.is_collapsed, " by debris ", nb.by_debris, " collapses ", buildings_down - down0, " toppled ", toppled,
+			" pieces that hit something ", spent, " contacts ", Chunk.debris_contacts, " hits ", Chunk.debris_hits, " dmg ", snappedf(Chunk.debris_dmg, 0.1), " neighbour floors standing ", nb.floors_standing, "/", nb.floors, " chunks left ", nb.chunks.size(), "/", nb.chunks_total, " score +", Game.score - t0)
 
 
 func cover_registry() -> CoverRegistry:
@@ -955,10 +1025,15 @@ func _regenerate(new_seed: int, keep_run := false) -> void:
 	buildings_total = int(stats["buildings"])
 	_bake_ms = int(stats.get("bake_ms", 0))
 	buildings_down = 0
+	toppled = 0
 	var top_y := 0.0   # tallest roof on the map → the drones' flight ceiling
 	for b in get_tree().get_nodes_in_group("buildings"):
 		if b is Building:
-			b.collapsed.connect(_on_building_collapsed)
+			b.collapsed.connect(_on_building_collapsed.bind(b as Building))
+			b.sheared.connect(func(f: int, value: int) -> void:
+				shake = maxf(shake, 0.5)
+				Game.haptic(45)
+				hud.toast("TOP SHEARED  +%d" % value, Color("FF9500")))
 			for c in (b as Building).chunks:
 				top_y = maxf(top_y, c.global_position.y + 1.0)
 	Drone.cruise_alt = maxf(Drone.CRUISE_ALT, top_y + 3.0)
@@ -1867,11 +1942,17 @@ func _on_barrel(pos: Vector3, radius: float, power: float) -> void:
 	explode(pos, radius, power)
 
 
-func _on_building_collapsed() -> void:
+func _on_building_collapsed(b: Building) -> void:
 	buildings_down += 1
-	shake = maxf(shake, 0.5)
-	Game.haptic(45)
-	hud.toast("COLLAPSE!")
+	shake = maxf(shake, 0.5 if not b.tall else 0.8)
+	Game.haptic(45 if not b.tall else 70)
+	if b.by_debris:
+		toppled += 1
+		hud.toast("TOPPLED!  +%d" % int(b.collapse_value() * float(b.floors_standing) / float(b.floors)), Color("FF9500"))
+	elif b.tall:
+		hud.toast("TOWER DOWN  +%d" % int(b.collapse_value() * float(b.floors_standing) / float(b.floors)), Color("FF9500"))
+	else:
+		hud.toast("COLLAPSE!")
 	hud.set_wreckage(float(buildings_down) / maxf(float(buildings_total), 1.0))
 	if _mission_over and buildings_down >= buildings_total:
 		# Nothing left to wreck: say so and point at the exit.
