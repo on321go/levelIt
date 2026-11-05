@@ -1,4 +1,4 @@
-# Blow It Up — vertical slice
+# Level It — vertical slice (working title was "Blow It Up"; the App Store name was taken, 2026-11-05)
 
 Godot 4.7 · Mobile renderer · Jolt. Everything is built in code; `scenes/main.tscn`
 is one `Node3D` with `main.gd` on it.

@@ -1103,11 +1103,11 @@ func _build_title(root: Control) -> void:
 	v.add_theme_constant_override("separation", 22)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_title.add_child(v)
-	var t1 := _label(v, "BLOW", 190, Color("F2EEE4"))
+	var t1 := _label(v, "LEVEL", 190, Color("F2EEE4"))
 	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t1.add_theme_color_override("font_outline_color", Color("3A3633"))
 	t1.add_theme_constant_override("outline_size", 22)
-	var t2 := _label(v, "IT UP", 190, Color("FF8A2A"))
+	var t2 := _label(v, "IT", 190, Color("FF8A2A"))
 	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t2.add_theme_color_override("font_outline_color", Color("3A3633"))
 	t2.add_theme_constant_override("outline_size", 22)
