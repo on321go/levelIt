@@ -60,6 +60,7 @@ var world_size := WORLD  # play-area side in metres for the current map (from th
 var buildings_total := 0
 var buildings_down := 0
 var toppled := 0            # collapses caused by another building's debris (dominoes)
+const THERMITE_HOT_T := 12.0   # seconds a thermite-lit tile spreads at the hot rate
 
 var weapon: Weapon = Weapon.DRONE   # new games start on the free weapon
 var cooldown := 0.0
@@ -282,6 +283,7 @@ func _smoke_test() -> void:
 		if (c as Chunk).burning and not (c as Chunk).visible:
 			burning_hidden += 1
 	print("[smoke] burning chunks after thermite: ", burning, " (still hidden in a bake: ", burning_hidden, ")")
+	await _smoke_thermite2()
 	var glows := 0
 	for l in night._glow:
 		if l.visible:
@@ -638,6 +640,79 @@ func _smoke_dominoes() -> void:
 	print("[smoke] dominoes: tall ", talls.size(), " pair ", a.floors, "f/", nb.floors, "f at ", snappedf(best, 0.1), " m: first down ", a.is_collapsed,
 			" neighbour down ", nb.is_collapsed, " by debris ", nb.by_debris, " collapses ", buildings_down - down0, " toppled ", toppled,
 			" pieces that hit something ", spent, " contacts ", Chunk.debris_contacts, " hits ", Chunk.debris_hits, " dmg ", snappedf(Chunk.debris_dmg, 0.1), " neighbour floors standing ", nb.floors_standing, "/", nb.floors, " chunks left ", nb.chunks.size(), "/", nb.chunks_total, " score +", Game.score - t0)
+
+
+## Thermite 2 (2026-11-04): hot ground fire vs ordinary, soldiers catch and
+## drop, a squad leaves burning cover.
+func _smoke_thermite2() -> void:
+	# Two grassy spots with fuel, far apart: one lit hot, one lit plain.
+	var spots: Array[Vector3] = []
+	for x in range(-36, 37, 6):
+		for z in range(-36, 37, 6):
+			var p := Vector3(x, 0, z)
+			var i := fire_grid.index_at(p)
+			if i >= 0 and fire_grid.fuel[i] > 0.8 and not fire_grid.is_burning_near(p, 12.0):
+				var ok := true
+				for q in spots:
+					if q.distance_to(p) < 30.0:
+						ok = false
+				if ok:
+					spots.append(p)
+			if spots.size() >= 2:
+				break
+		if spots.size() >= 2:
+			break
+	var hot_n := -1
+	var plain_n := -1
+	if spots.size() >= 2:
+		fire_grid.ignite_hot(spots[0], 2.0, THERMITE_HOT_T)   # ≈ a pour's footprint
+		fire_grid.ignite(spots[1], 2.0)
+		await get_tree().create_timer(8.0).timeout
+		hot_n = 0
+		plain_n = 0
+		for i in fire_grid.burning_set:
+			var c: Vector3 = fire_grid._center_of(i)
+			if c.distance_to(spots[0]) < 12.0:
+				hot_n += 1
+			elif c.distance_to(spots[1]) < 12.0:
+				plain_n += 1
+	print("[smoke] thermite hot fire: spots ", spots.size(), " burning tiles after 8 s — hot ", hot_n, " vs plain ", plain_n, " (hot tiles now ", fire_grid.hot_tiles(), ")")
+	# Soldiers: a drip on each of four men → they run burning, then drop.
+	var at := spots[0] + Vector3(0, 0, 14) if spots.size() > 0 else Vector3(30, 0, 30)
+	var men: Array[Soldier] = []
+	for k in 4:
+		var sol := Soldier.create(Soldier.Role.INFANTRY, at + Vector3(k * 0.8, 0, 0))
+		world.add_child(sol)
+		men.append(sol)
+	await get_tree().create_timer(0.2).timeout
+	for sol in men:
+		_on_thermite_drip(sol.global_position, sol)
+	var ablaze := 0
+	for sol in men:
+		if sol.ablaze > 0.0:
+			ablaze += 1
+	await get_tree().create_timer(3.0).timeout
+	var cooked := 0
+	for sol in men:
+		if is_instance_valid(sol) and sol.down:
+			cooked += 1
+	print("[smoke] thermite soldiers: 4 dripped on → ablaze ", ablaze, ", down after 3 s ", cooked)
+	# Squad: burning cover evicts it.
+	var sq_at := spots[1] + Vector3(0, 0, 14) if spots.size() > 1 else at + Vector3(0, 0, 8)   # away from the hot spot's spread
+	var sq := Squad.create(world, cover_registry(), sq_at, 4, Vector3.ZERO)
+	await get_tree().create_timer(0.3).timeout
+	var a0 := sq.anchor
+	fire_grid.ignite_hot(a0, 2.5, THERMITE_HOT_T)
+	await get_tree().create_timer(1.5).timeout
+	var alive := is_instance_valid(sq)
+	print("[smoke] thermite squad: anchor lit → moved ", alive and sq.anchor.distance_to(a0) > 1.0, " state ", (sq.state if alive else -1), " (FALLBACK 2 / SCATTER 3)")
+	for sol in men:
+		if is_instance_valid(sol) and not sol.down:
+			sol.knock(Vector3.UP * 5.0)
+	if alive:
+		for m in sq.members:
+			if is_instance_valid(m) and not m.down:
+				m.knock(Vector3.UP * 5.0)
 
 
 func cover_registry() -> CoverRegistry:
@@ -1754,15 +1829,16 @@ func _on_thermite_drip(pos: Vector3, hit: Object) -> void:
 		hud.toast("FUSE LIT", Color("E8742F"))
 	elif hit is Soldier:
 		var sol := hit as Soldier
-		if not sol.down:
-			sol.knock(Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * 4.0 + Vector3.UP * 5.0)
-		fire_grid.ignite(pos, 0.6)
+		if not sol.down and sol.ablaze <= 0.0:
+			sol.catch_fire(pos)
+			hud.toast("COOKED", Color("FF8A2A"))
+		fire_grid.ignite_hot(pos, 0.6, THERMITE_HOT_T)
 	elif hit is AaTurret or hit is Heli:
 		Sfx.play("zap", -12.0)   # armour: sparks
 	else:
-		fire_grid.ignite(pos, 0.9)
-	if _drips % 2 == 0:
-		ExplosionFX.spawn(self, pos, 0.45)
+		# Thermite's ground fire is the hot one: extra fuel, eager spread for a while.
+		fire_grid.ignite_hot(pos, 0.9, THERMITE_HOT_T)
+	ExplosionFX.spawn(self, pos, 0.5 if _drips % 2 == 0 else 0.3)   # white-hot sparks on every droplet
 
 
 ## Ground drone: enters on the road nearest the camera-bottom edge, drives the

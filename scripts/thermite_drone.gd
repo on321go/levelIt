@@ -8,8 +8,8 @@ extends Drone
 
 signal drip(pos: Vector3, hit: Object)
 
-const DRIP_TIME := 5.0
-const DRIP_T := 0.28
+const DRIP_TIME := 3.0        # 2026-11-04: was 5 — less time parked in the dome, same payload
+const DRIP_T := 0.17
 const DRIP_SPREAD := 1.6
 const HOVER_CLEAR := 3.5      # metres above the roof / ground under the drone
 const DROP_SPEED := 9.0

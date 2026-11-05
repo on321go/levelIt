@@ -55,6 +55,8 @@ var _hold_t := 0.0
 var _scatter_t := 0.0
 var _escort_t := 0.0
 var _cover: CoverRegistry = null
+var _fire_t := 0.0
+var _fire_grid: FireGrid = null
 
 
 static func create(world: Node3D, cover: CoverRegistry, at: Vector3, n: int, compound_pos: Vector3) -> Squad:
@@ -234,6 +236,16 @@ func _scatter(from: Vector3) -> void:
 		m.panic(from)
 
 
+func _cover_burning() -> bool:
+	if _fire_grid.is_burning_at(anchor):
+		return true
+	for k in _claims:
+		var p := _claims[k] as CoverRegistry.CoverPoint
+		if p and _fire_grid.is_burning_at(p.pos):
+			return true
+	return false
+
+
 ## Trench mode: one member becomes the officer (red cap). Dropping him routs the
 ## squad a trench and it advances at a crawl afterwards; a sniper round on him pays.
 func promote_officer() -> void:
@@ -333,6 +345,17 @@ func _process(dt: float) -> void:
 				_assign()
 		State.HOLD, State.ADVANCE, State.FALLBACK:
 			_hold_t -= dt
+			# Cover on fire (thermite's job): leave it — a trench back, or cover
+			# away from the flames. Rate-limited; the panic is per man.
+			_fire_t -= dt
+			if _fire_t <= 0.0:
+				_fire_t = 0.6
+				if _fire_grid == null or not is_instance_valid(_fire_grid):
+					_fire_grid = get_tree().get_first_node_in_group("fire_grid") as FireGrid
+				if _fire_grid and _cover_burning():
+					_fire_t = 4.0
+					_fallback(anchor)
+					return
 			if trench:
 				if officer and (not is_instance_valid(officer) or officer.down):
 					_rout()

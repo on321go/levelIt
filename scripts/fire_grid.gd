@@ -11,6 +11,9 @@ signal ignited(pos: Vector3)
 
 const TICK := 0.4
 const SPREAD := 0.09
+const SPREAD_HOT := 0.28    # thermite-lit tiles spread at the pre-tune rate while `hot` (2026-11-04)
+const HOT_FUEL := 0.9       # extra fuel a thermite droplet pours into its tile
+const HOT_INHERIT := 0.65   # a tile lit by a hot tile stays hot this fraction as long
 const BURN_RATE := 0.1
 const PLAY_MARGIN := 2.0  # play_half = world/2 + this; beyond it the terrain ramps down to the outer plane
 const RAMP := 6.0         # metres of ramp outside the play area before the terrain edge
@@ -26,6 +29,7 @@ var heat := PackedFloat32Array()
 var burning := PackedByteArray()
 var burnt := PackedByteArray()
 var base_color := PackedColorArray()
+var hot := PackedFloat32Array()   # seconds of hot (eager, long) burn left per tile; 0 = ordinary fire
 var burning_set: Dictionary = {}
 var tiles_burnt := 0
 var fire_pool: FirePool = null
@@ -56,6 +60,8 @@ func setup(n: int, t: float, rng: RandomNumberGenerator, play := 42.0) -> void:
 	burning.resize(count)
 	burnt.resize(count)
 	base_color.resize(count)
+	hot.resize(count)
+	hot.fill(0.0)
 	burning.fill(0)
 	burnt.fill(0)
 
@@ -191,13 +197,44 @@ func ignite(p: Vector3, radius: float) -> void:
 	var x1 := clampi(int(floor((p.x - origin.x + radius) / tile)), 0, size - 1)
 	var z0 := clampi(int(floor((p.z - origin.z - radius) / tile)), 0, size - 1)
 	var z1 := clampi(int(floor((p.z - origin.z + radius) / tile)), 0, size - 1)
+	var at := index_at(p)   # the tile under p always counts (a small radius can miss every centre at a tile corner)
 	for z in range(z0, z1 + 1):
 		for x in range(x0, x1 + 1):
 			var c := tile_center(x, z)
 			var dx := c.x - p.x
 			var dz := c.z - p.z
-			if dx * dx + dz * dz <= r2:
+			if dx * dx + dz * dz <= r2 or z * size + x == at:
 				_light(z * size + x)
+
+
+## Thermite: pour fuel in and light it hot — spreads eagerly for `seconds`,
+## then settles to the tuned-down rate. The one fire the player feeds on purpose.
+func ignite_hot(p: Vector3, radius: float, seconds: float) -> void:
+	var r2 := radius * radius
+	var x0 := clampi(int(floor((p.x - origin.x - radius) / tile)), 0, size - 1)
+	var x1 := clampi(int(floor((p.x - origin.x + radius) / tile)), 0, size - 1)
+	var z0 := clampi(int(floor((p.z - origin.z - radius) / tile)), 0, size - 1)
+	var z1 := clampi(int(floor((p.z - origin.z + radius) / tile)), 0, size - 1)
+	var at := index_at(p)
+	for z in range(z0, z1 + 1):
+		for x in range(x0, x1 + 1):
+			var c := tile_center(x, z)
+			var dx := c.x - p.x
+			var dz := c.z - p.z
+			var i := z * size + x
+			if dx * dx + dz * dz <= r2 or i == at:
+				if burnt[i] == 0:
+					fuel[i] = minf(fuel[i] + HOT_FUEL, 2.5)
+					hot[i] = maxf(hot[i], seconds)
+				_light(i)
+
+
+func hot_tiles() -> int:
+	var k := 0
+	for i in burning_set:
+		if hot[i] > 0.0:
+			k += 1
+	return k
 
 
 func extinguish(p: Vector3, r: float, dt: float) -> void:
@@ -228,6 +265,7 @@ func _light(i: int) -> void:
 
 func _put_out(i: int, consumed: bool) -> void:
 	burning[i] = 0
+	hot[i] = 0.0
 	burning_set.erase(i)
 	if fire_pool:
 		fire_pool.release(i)
@@ -253,11 +291,16 @@ func _process(dt: float) -> void:
 func _tick() -> void:
 	var to_light: Array[int] = []
 	var to_out: Array[int] = []
+	var hot_from: Dictionary = {}   # tile → the hot time it inherits
 	for i in burning_set:
 		fuel[i] -= BURN_RATE
 		if fuel[i] <= 0.0:
 			to_out.append(i)
 			continue
+		var is_hot := hot[i] > 0.0
+		if is_hot:
+			hot[i] = maxf(hot[i] - TICK, 0.0)
+		var rate := SPREAD_HOT if is_hot else SPREAD
 		var x: int = i % size
 		@warning_ignore("integer_division")
 		var z: int = i / size
@@ -270,9 +313,13 @@ func _tick() -> void:
 			if burning[j] == 1 or burnt[j] == 1 or fuel[j] < 0.08:
 				continue
 			var bias: float = 1.0 + (float(n.x) * wind.x + float(n.y) * wind.y) * 0.7
-			if randf() < SPREAD * bias * fuel[j]:
+			if randf() < rate * bias * fuel[j]:
 				to_light.append(j)
+				if is_hot:
+					hot_from[j] = maxf(float(hot_from.get(j, 0.0)), hot[i] * HOT_INHERIT)
 	for i in to_out:
 		_put_out(i, true)
 	for j in to_light:
+		if hot_from.has(j):
+			hot[j] = maxf(hot[j], float(hot_from[j]))
 		_light(j)

@@ -28,6 +28,9 @@ var _slot := Vector3.INF
 
 var _t := 0.0
 var _fire_check := 0.0
+var ablaze := 0.0            # seconds left running on fire before he drops (thermite / burning ground)
+var _ablaze_fx: Node3D = null
+var _trail_t := 0.0
 var _fire_grid: FireGrid = null
 var _visual: Node3D = null
 
@@ -163,6 +166,22 @@ func _pick_wander() -> void:
 	_t = randf_range(2.0, 5.0)
 
 
+## Thermite / burning ground: he runs burning for a moment, lighting the ground
+## he crosses, then goes down (the cartoon launch). Engineers are fireproof.
+func catch_fire(from: Vector3) -> void:
+	if down or mounted or ablaze > 0.0 or role == Role.ENGINEER:
+		return
+	ablaze = randf_range(1.2, 2.2)
+	if hold_post:
+		ablaze = 0.6   # an operative doesn't run; he just goes
+	panic(from)
+	_ablaze_fx = FirePool.make_flame(0.55, false)
+	if _ablaze_fx:
+		add_child(_ablaze_fx)
+		_ablaze_fx.position = Vector3(0, 0.2, 0)
+	Sfx.play("pop", -10.0, 0.3)
+
+
 func panic(from: Vector3) -> void:
 	if down:
 		return
@@ -223,6 +242,11 @@ func knock(impulse: Vector3) -> void:
 		set_mounted(false, global_position)
 	down = true
 	state = State.RAGDOLL
+	if _ablaze_fx:
+		_ablaze_fx.emitting = false
+		_ablaze_fx.queue_free()
+		_ablaze_fx = null
+	ablaze = 0.0
 	var tag := get_node_or_null("Tag")
 	if tag:
 		tag.queue_free()
@@ -243,13 +267,27 @@ func _physics_process(dt: float) -> void:
 	if down or mounted or hold_post:
 		return
 	_t -= dt
+	if ablaze > 0.0:
+		ablaze -= dt
+		_trail_t -= dt
+		var g := _grid()
+		if g and _trail_t <= 0.0:
+			_trail_t = 0.35
+			g.ignite(global_position, 0.5)   # he spreads it where he runs
+		if ablaze <= 0.0:
+			if _ablaze_fx:
+				_ablaze_fx.emitting = false
+				_ablaze_fx.queue_free()
+				_ablaze_fx = null
+			Game.add(150, true, global_position)   # "cooked": on top of the knock's 100
+			knock(Vector3(randf_range(-3, 3), 9.0, randf_range(-3, 3)))
+			return
 	_fire_check -= dt
 	if _fire_check <= 0.0:
 		_fire_check = 0.5
 		var g := _grid()
-		if g and role != Role.ENGINEER and g.is_burning_at(global_position):
-			knock(Vector3(randf_range(-3, 3), 9.0, randf_range(-3, 3)))
-			return
+		if g and role != Role.ENGINEER and ablaze <= 0.0 and g.is_burning_at(global_position):
+			catch_fire(g.nearest_fire(global_position, 3.0) if g.nearest_fire(global_position, 3.0) != Vector3.INF else global_position)
 	match state:
 		State.IDLE:
 			if _t <= 0.0:
