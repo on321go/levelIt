@@ -2,7 +2,7 @@
 
 > Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs, now in the repo) plus this file; source of truth for behaviour is the code.
 
-**Last updated:** 2026-11-03 (session 5, open — nine stacked branches: `icon` → `officer` → `small-base` → `release-pass` → `hud-colours` → `testflight` → `drone-ceiling` → `downtown` → `thermite-2`; merge each `--ff-only` in that order; `districts` parked, unmerged) · **Project:** `~/blowitup` (git `main`) · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
+**Last updated:** 2026-11-03 (session 5, closed — everything merged to `main` 2026-11-04 21:30, phone-approved; first TestFlight build is next; `districts` parked, unmerged) · **Project:** `~/blowitup` (git `main`; feature branches kept for reference) · **Engine:** Godot 4.7.2 stable, Jolt, Mobile renderer, portrait · **Target:** iOS (iPhone first; iPad enabled)
 
 ---
 
