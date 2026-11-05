@@ -19,6 +19,7 @@ var half_extents := Vector2(3, 3)
 var floors := 1               # set by WorldGen._structure
 var tall := false             # floors >= TALL_FLOORS (WorldGen sets it)
 var by_debris := false        # this collapse was caused by another building's falling pieces
+var by_fire := false          # ...or by a piece burning through: the fire reaches the gas main
 var floors_standing := 1      # after a shear, how many floors are left
 var boiler: Barrel = null     # hidden fuel in the ground floor; the collapse lights it (towers/offices)
 var _floor_n: Dictionary = {}       # floor → structural chunks standing (pillars, walls, slab)
@@ -66,7 +67,7 @@ func notify_damage() -> void:
 
 ## `from` is where the hit came from (the collapse leans away from it);
 ## `debris` = the piece was shattered by another building's falling chunk.
-func on_chunk_lost(c: Chunk, from: Vector3 = Vector3.INF, debris := false) -> void:
+func on_chunk_lost(c: Chunk, from: Vector3 = Vector3.INF, debris := false, fire := false) -> void:
 	chunks.erase(c)
 	_pieces.erase(c)
 	notify_damage()
@@ -74,6 +75,8 @@ func on_chunk_lost(c: Chunk, from: Vector3 = Vector3.INF, debris := false) -> vo
 		return
 	if c.kind != Chunk.Kind.DECOR:
 		_floor_n[c.floor_idx] = int(_floor_n.get(c.floor_idx, 0)) - 1
+	if fire:
+		by_fire = true   # whatever drops it now, the fire got there first
 	if c.kind == Chunk.Kind.PILLAR and c.floor_idx == 0:
 		ground_pillars -= 1
 		if ground_pillars * 2 <= ground_pillars_total:

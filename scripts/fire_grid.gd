@@ -11,9 +11,13 @@ signal ignited(pos: Vector3)
 
 const TICK := 0.4
 const SPREAD := 0.09
-const SPREAD_HOT := 0.28    # thermite-lit tiles spread at the pre-tune rate while `hot` (2026-11-04)
-const HOT_FUEL := 0.9       # extra fuel a thermite droplet pours into its tile
-const HOT_INHERIT := 0.65   # a tile lit by a hot tile stays hot this fraction as long
+# Thermite fire (2026-11-04, retuned the same night — Joey: a lawn pour was
+# taking out several buildings): a tight pool that burns long, not a wildfire.
+# Hot tiles spread barely faster than ordinary fire, pass nothing on, and carry
+# a lot of extra fuel so they stay lit (and keep cooking infantry) ~3× as long.
+const SPREAD_HOT := 0.06    # below SPREAD 0.09: the long burn must not turn into area
+const HOT_FUEL := 1.7       # extra fuel a thermite droplet pours into its tile (cap 2.5)
+const HOT_INHERIT := 0.0    # a tile lit by a hot tile is an ordinary fire
 const BURN_RATE := 0.1
 const PLAY_MARGIN := 2.0  # play_half = world/2 + this; beyond it the terrain ramps down to the outer plane
 const RAMP := 6.0         # metres of ramp outside the play area before the terrain edge

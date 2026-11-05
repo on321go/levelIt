@@ -202,7 +202,7 @@ func _burn_through() -> void:
 	_dead = true
 	release(Vector3.UP * mass * 1.5)
 	if building:
-		building.on_chunk_lost(self)
+		building.on_chunk_lost(self, Vector3.INF, false, true)
 		building = null
 	lost.emit(self)
 	Game.add(10)

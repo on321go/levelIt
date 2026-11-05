@@ -272,8 +272,8 @@ func _physics_process(dt: float) -> void:
 		_trail_t -= dt
 		var g := _grid()
 		if g and _trail_t <= 0.0:
-			_trail_t = 0.35
-			g.ignite(global_position, 0.5)   # he spreads it where he runs
+			_trail_t = 0.5
+			g.ignite(global_position, 0.1)   # footprints: just the tile under him, ordinary fire
 		if ablaze <= 0.0:
 			if _ablaze_fx:
 				_ablaze_fx.emitting = false

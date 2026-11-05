@@ -713,6 +713,30 @@ func _smoke_thermite2() -> void:
 		for m in sq.members:
 			if is_instance_valid(m) and not m.down:
 				m.knock(Vector3.UP * 5.0)
+	# Gas main: a building that burns down explodes a beat later.
+	var victim: Building = null
+	for n in get_tree().get_nodes_in_group("buildings"):
+		var b := n as Building
+		if b and not b.is_collapsed and not b.tall and b.chunks.size() > 10 and b.chunks.size() < 40:
+			victim = b
+			break
+	var gas_ok := false
+	if victim:
+		for c in victim.chunks:
+			if c.floor_idx == 0:
+				c.ignite(true)
+		var tok := Game.tokens
+		var t_wait := 0.0
+		while t_wait < 12.0 and not victim.is_collapsed:
+			await get_tree().create_timer(0.5).timeout
+			t_wait += 0.5
+		var by_fire := victim.is_collapsed and victim.by_fire
+		var s0 := Game.score
+		await get_tree().create_timer(3.0).timeout
+		gas_ok = by_fire and Game.score - s0 >= 400
+		print("[smoke] gas main: burnt building collapsed ", victim.is_collapsed, " after ", t_wait, " s, by fire ", by_fire, ", score after the collapse +", Game.score - s0, " tokens ", tok, "->", Game.tokens, " (main blew: ", gas_ok, ")")
+	else:
+		print("[smoke] gas main: no victim")
 
 
 func cover_registry() -> CoverRegistry:
@@ -1837,7 +1861,7 @@ func _on_thermite_drip(pos: Vector3, hit: Object) -> void:
 		Sfx.play("zap", -12.0)   # armour: sparks
 	else:
 		# Thermite's ground fire is the hot one: extra fuel, eager spread for a while.
-		fire_grid.ignite_hot(pos, 0.9, THERMITE_HOT_T)
+		fire_grid.ignite_hot(pos, 1.1, THERMITE_HOT_T)
 	ExplosionFX.spawn(self, pos, 0.5 if _drips % 2 == 0 else 0.3)   # white-hot sparks on every droplet
 
 
@@ -2030,6 +2054,19 @@ func _on_building_collapsed(b: Building) -> void:
 	buildings_down += 1
 	shake = maxf(shake, 0.5 if not b.tall else 0.8)
 	Game.haptic(45 if not b.tall else 70)
+	if b.by_fire and (b.boiler == null or not is_instance_valid(b.boiler)):
+		# Burnt down: the fire finds the gas main a beat after it goes (Joey,
+		# 2026-11-04 — a burnt building shouldn't just fade). Towers' boilers
+		# already do this; everything else gets the main.
+		var at := b.global_position + Vector3(0, 0.4, 0)
+		get_tree().create_timer(randf_range(1.2, 2.4), false, false, true).timeout.connect(func() -> void:
+			if world == null or not is_inside_tree():
+				return
+			Game.add(400, true, at + Vector3(0, 1, 0))
+			Game.add_tokens(1)
+			Sfx.play("ding", -4.0, 0.0)
+			hud.toast("GAS MAIN  +1 TOKEN", Color("E8742F"))
+			explode(at, 4.5, 1.3))
 	if b.by_debris:
 		toppled += 1
 		hud.toast("TOPPLED!  +%d" % int(b.collapse_value() * float(b.floors_standing) / float(b.floors)), Color("FF9500"))
