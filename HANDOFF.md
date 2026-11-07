@@ -1,6 +1,6 @@
 # Level It — Handoff
 
-> **Name:** the game is **Level It** (App Store name; subtitle on the store "Strike command. Blow it up." or similar — Joey's call) since 2026-11-05: "Blow It Up" was taken on the App Store. The repo, bundle ID `com.josemv3.blowitup`, `~/blowitup` and the `BIU_*` env vars keep the old name; only `config/name`, the title screen (LEVEL / IT) and these docs changed. In-game subtitle is still "OPERATION: DESTROY BAD GUYS".
+> **Name:** the game is **Level It** — App Store record name **"Level It: Strike Command"** ("Level It" and "levelit" were both taken, 2026-11-06); store subtitle still Joey's call since 2026-11-05: "Blow It Up" was taken on the App Store. The repo, bundle ID `com.josemv3.blowitup`, `~/blowitup` and the `BIU_*` env vars keep the old name; only `config/name`, the title screen (LEVEL / IT) and these docs changed. In-game subtitle is still "OPERATION: DESTROY BAD GUYS".
 
 > Living document. Update the **Status**, **Decisions** and **Next** sections at the end of every working session so a fresh conversation can pick up without re-deriving anything. Source of truth for design intent is `docs/` (the two original GDDs, now in the repo) plus this file; source of truth for behaviour is the code.
 
@@ -296,6 +296,7 @@ scripts/
 
 ## 8. Session log
 
+- **2026-11-06 (evening)** — **First build uploaded to App Store Connect** (archive from `~/level-it-ios`, bundle `com.josemv3.levelit`, ASC record "Level It: Strike Command" created on the website). Along the way: `tools/fix_xcode.py` (numeric INSTALL_OWNER/GROUP for the domain-bound Mac), min iOS 16 in the preset (the uploaded build still carried 14 — exported before the change; next export fixes the warning). Next: bump `application/version` to 2 before the next upload; set the scheme's Archive configuration to Release (the first archive was Debug).
 - **2026-11-06** — Still fighting the old Xcode project's signing/app-record state → fresh project: new export path `~/levelit-ios`, new bundle ID `com.josemv3.levelit`.
 - **2026-11-05** — App Store name "Blow It Up" taken → renamed **Level It** (`config/name`, title screen, docs); nothing else moves. Joey is on the TestFlight steps.
 - **2026-11-04 (session 5, close)** — Thermite retune + gas main phone-approved; Joey called TestFlight. Session closed with the full stack on `thermite-2` (merge order in the header); first TestFlight build is his next step.
